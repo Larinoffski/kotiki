@@ -1,0 +1,1 @@
+"""Kotiki application package."""

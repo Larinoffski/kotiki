@@ -10,8 +10,15 @@ Prerequisites: Docker with Compose v2, `make`.
 
 ```sh
 cp .env.example .env.dev
+```
+
+Set `POSTGRES_PASSWORD` in `.env.dev`, then start the application.
+
+```sh
 make up
 ```
+
+The application responds at `http://localhost:8000/healthz` by default.
 
 Environments and secrets: [envs/README.md](envs/README.md). `make help` lists all targets.
 
