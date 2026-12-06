@@ -4,7 +4,9 @@ Guidance for AI coding agents (Claude Code, Codex, Cursor) and humans working in
 
 ## Overview
 
-TBD: one-paragraph description of the web application or web service.
+Kotiki is a shared browser game where teams compete for space on a pixel-cat
+canvas. The first release uses FastAPI, PostgreSQL, and an HTML canvas. Later
+releases connect the game to Go services for metering and live updates.
 
 ## Commands
 
@@ -15,7 +17,9 @@ Everything runs in Docker. Nothing is installed on the host: no language runtime
 
 ## Project structure
 
-TBD
+- `compose.yaml` defines the Docker Compose stack.
+- `docs/architecture.md` describes the components and data flow.
+- `docs/adr/` records project decisions.
 
 ## Conventions
 

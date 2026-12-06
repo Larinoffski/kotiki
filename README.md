@@ -17,11 +17,13 @@ Environments and secrets: [envs/README.md](envs/README.md). `make help` lists al
 
 ## Project structure
 
-TBD
+- `compose.yaml` defines the development and test stack.
+- [docs/architecture.md](docs/architecture.md) describes the game and its service integrations.
+- [docs/adr/](docs/adr/) records project decisions.
 
 ## Development
 
-TBD
+Use `make test` and `make lint` to verify changes once the application stack is configured.
 
 ## Contributing
 
