@@ -9,13 +9,15 @@ on:
 permissions:
   contents: read
 
+env:
+  POSTGRES_PASSWORD: test
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   secrets:
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -30,7 +32,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   compose:
-    if: github.event.action != 'edited'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -65,15 +66,18 @@ jobs:
           subjectPattern: ^(?![A-Z]).{1,72}$
           subjectPatternError: The subject must start with a lowercase letter and be at most 72 characters.
 
-  # TODO: enable once the stack is configured (make lint / make test are stubs that exit 1).
-  # lint:
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v7
-  #     - run: make lint
-  #
-  # test:
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - uses: actions/checkout@v7
-  #     - run: make test ENV=test ENV_FILE=.env.example
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make lint ENV=test ENV_FILE=.env.example
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make test ENV=test ENV_FILE=.env.example

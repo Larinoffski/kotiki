@@ -19,6 +19,6 @@ precedence during Compose interpolation. Keep secret values blank in templates.
 
 The Compose CI job validates the shared definition using
 `make config ENV=test ENV_FILE=.env.example` (and the other environment
-selectors). This check needs no deployment credentials and does not print
-resolved values. Stop the running stack before switching environments on the
-same host.
+selectors) with a dummy `POSTGRES_PASSWORD`. The `lint` and `test` jobs use the
+same fixture. Stop the running stack before switching environments on the same
+host.
