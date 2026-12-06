@@ -1,0 +1,4 @@
+# Shared service definitions for all environments.
+name: kotiki
+
+services: {}

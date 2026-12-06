@@ -1,0 +1,32 @@
+# kotiki
+
+Kotiki is a demo of a shared pixel-cat canvas where players compete for space. The game will generate traffic for Go services that count placements and broadcast updates to browsers.
+
+The repository currently contains the project scaffold. The game and service integrations are planned.
+
+## Getting started
+
+Prerequisites: Docker with Compose v2, `make`.
+
+```sh
+cp .env.example .env.dev
+make up
+```
+
+Environments and secrets: [envs/README.md](envs/README.md). `make help` lists all targets.
+
+## Project structure
+
+TBD
+
+## Development
+
+TBD
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+TBD

@@ -1,0 +1,7 @@
+# Project-level Codex config. Rules live in AGENTS.md.
+# Applied only when the project is trusted in Codex.
+model = "gpt-6.2-sol"
+model_reasoning_effort = "medium"
+
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"

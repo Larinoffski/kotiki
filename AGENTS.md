@@ -1,0 +1,79 @@
+# AGENTS.md
+
+Guidance for AI coding agents (Claude Code, Codex, Cursor) and humans working in this repository.
+
+## Overview
+
+TBD: one-paragraph description of the web application or web service.
+
+## Commands
+
+Everything runs in Docker. Nothing is installed on the host: no language runtimes, package managers or build tools.
+
+- Run commands via `make <target>` or `docker compose exec app <cmd>`.
+- `make help` lists the available targets.
+
+## Project structure
+
+TBD
+
+## Conventions
+
+- Everything committed to the repo is in English: code, comments, commit messages, docs.
+- A new file follows the pattern of its neighbours: structure, naming scheme, headings. File names without spaces.
+- DRY: knowledge lives in one place; similar-looking code is not duplication by itself.
+- Simplest code that passes the tests; no abstraction, option or layer without a current use.
+- An interface only where there are two implementations or a deliberate swap point recorded in an ADR.
+- One module or class, one responsibility; depend on abstractions, not on concrete implementations.
+- Follow `CONTRIBUTING.md`: commit messages, branches, PRs.
+- Architecture decisions are recorded in `docs/adr/` (copy `docs/adr/template.md`).
+- One ADR records one decision and has one status; related decisions are separate ADRs that reference each other.
+- Record a changed decision in a new ADR that links to the original. Mark the original `Superseded by NNNN` only when it is fully superseded. If a legacy ADR bundles several decisions, leave it intact and state in the new ADR exactly which part it replaces.
+
+## Communicating with the developer
+
+- Call files, jobs and tools by their real names and paths: `.github/workflows/ci.yml`, the `compose` job, `make config` — never "the YAML", "the workflow file" or other improvised shorthand.
+- Do not invent new names for existing things; use the names already present in the repo. When referring to a construct for the first time, name the file and line or section it lives in.
+
+## Codex
+
+- If applicable instructions conflict, identify the conflicting rules and ask the user which to follow before proceeding with the affected work.
+- Use the project skills and checklists in `.agents/skills` and `.agents/references`.
+- Keep private key files out of tool inputs and outputs. Do not perform recursive deletion of root or home, force pushes, hard resets, ignored-file cleanup with `git clean -x` or `-X`, or `docker compose down` with volume deletion.
+
+### Model routing
+
+| Role | Model | Reasoning effort | Use |
+| --- | --- | --- | --- |
+| [`code_designer`](.codex/agents/code-designer.toml) | GPT-6.2 Sol | Medium | Default for major project decisions and code-level design. |
+| [`worker`](.codex/agents/worker.toml) | GPT-6 Luna | Low | Scoped implementation, file operations, searches, and targeted verification. |
+| [`project_architect`](.codex/agents/project-architect.toml) | GPT-6.2 Astra | High | Architecture analysis only upon explicit request to use Astra. |
+
+- Use Astra only for the work the user explicitly assigns to it. Route the remaining work as usual.
+- For project decisions, get the analysis before proposing a direction to the user. For code design, ask for a concise implementation approach and verification plan.
+- Give `worker` the approved approach and only the context needed to implement and verify it. If implementation reveals an unresolved design choice, return it to the appropriate design role.
+- Use only the roles needed for the task. Handle trivial work directly when delegation would cost more than the work itself. Keep user communication in the main session.
+
+## Delegation between agents
+
+### Calling agent (Codex)
+
+- Follow the user's project and global model configuration for both Codex and Claude Code. Use a configured role where it fits, and ask the user if a model choice is needed and no role fits. To start Claude Code directly in a configured role, pass `--agent <name>` and omit `--model`.
+- Give Claude Code a scoped task and add `Caller: Codex` to the system prompt with `--append-system-prompt`. Use CLI permission and tool settings to enforce the agreed task scope.
+- When following up, use `--resume <session_id>` and repeat the role selection, caller marker, and tool and permission flags from the original invocation.
+- If delegation becomes recurring, agree on a separate settings profile and verify its effective permissions. Claude Code merges allow rules from active settings, so use explicit denials for inherited permissions that need to be blocked.
+
+### Called agent (Claude Code)
+
+- When the system prompt contains `Caller: Codex`, return a short summary, file references, and any questions for Codex.
+
+## Testing
+
+- Test first: write a failing test, then the code that makes it pass.
+- Run tests via `make test`.
+- TBD: test layout and tooling once the stack is configured.
+
+## Security
+
+- Never read, print or edit secrets or runtime environment files, including `envs/secrets/`, `.env`, and `.env.*`. The committed `.env.example` template may be read and edited.
+- TBD
