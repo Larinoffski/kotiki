@@ -3,6 +3,8 @@ ENV_FILE ?= .env.$(ENV)
 export APP_ENV := $(ENV)
 export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
+export APP_BUILD_TARGET := $(if $(filter staging production,$(ENV)),prod,dev)
+export APP_USER := $(if $(filter staging production,$(ENV)),10001:10001,$(HOST_UID):$(HOST_GID))
 
 COMPOSE = docker compose -f compose.yaml --env-file "$(ENV_FILE)"
 
@@ -16,7 +18,7 @@ config: ## Validate Compose for ENV without printing values
 	$(COMPOSE) config -q
 
 up: ## Start services in the background
-	$(COMPOSE) up -d
+	$(COMPOSE) up -d --build app db
 
 down: ## Stop services
 	$(COMPOSE) down
@@ -25,19 +27,19 @@ ps: ## List services
 	$(COMPOSE) ps
 
 logs: ## Follow service logs
-	$(COMPOSE) logs -f
+	$(COMPOSE) logs -f app db
 
 sh: ## Open a shell in the app container
 	$(COMPOSE) exec app sh
 
 test: ## Run tests
-	@echo "test: not configured yet" >&2; exit 1
+	$(COMPOSE) run --build --rm -e COVERAGE_FILE=/tmp/.coverage -e PYTEST_ADDOPTS='-p no:cacheprovider' app pytest --cov=kotiki --cov-report=term-missing
 
 lint: ## Run linters and static analysis
-	@echo "lint: not configured yet" >&2; exit 1
+	$(COMPOSE) run --build --rm --no-deps -e XDG_CACHE_HOME=/tmp/cache app sh -ec 'ruff check src tests migrations && ruff format --check src tests migrations && mypy src/kotiki && bandit -q -r src/kotiki && pip-audit --strict'
 
 fmt: ## Format code
-	@echo "fmt: not configured yet" >&2; exit 1
+	$(COMPOSE) run --build --rm --no-deps tooling sh -ec 'ruff format src tests migrations && ruff check --fix src tests migrations'
 
 hooks: ## Install the pre-commit hook from .githooks/
-	@echo "hooks: not configured yet" >&2; exit 1
+	git config core.hooksPath .githooks

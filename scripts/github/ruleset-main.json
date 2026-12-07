@@ -30,6 +30,8 @@
         "required_status_checks": [
           { "context": "secrets" },
           { "context": "pr-title" },
+          { "context": "lint" },
+          { "context": "test" },
           { "context": "compose (dev)" },
           { "context": "compose (test)" },
           { "context": "compose (staging)" },

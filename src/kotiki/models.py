@@ -1,0 +1,47 @@
+"""SQLAlchemy Core table definitions for the first release."""
+
+from sqlalchemy import (
+    Column,
+    DateTime,
+    ForeignKey,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Uuid,
+    func,
+)
+
+metadata = MetaData()
+
+players = Table(
+    "players",
+    metadata,
+    Column("id", Uuid(as_uuid=True), primary_key=True),
+    Column("name", String, nullable=False),
+    Column("team", String, nullable=False),
+    Column("session_expires_at", DateTime(timezone=True), nullable=False),
+    Column("last_placed_at", DateTime(timezone=True), nullable=True),
+)
+
+cats = Table(
+    "cats",
+    metadata,
+    Column("x", Integer, primary_key=True),
+    Column("y", Integer, primary_key=True),
+    Column("color", String, nullable=False),
+    Column("team", String, nullable=False),
+    Column(
+        "player_id",
+        Uuid(as_uuid=True),
+        ForeignKey("players.id", name="fk_cats_player_id_players"),
+        nullable=False,
+    ),
+    Column("event_id", Uuid(as_uuid=True), nullable=True),
+    Column(
+        "placed_at",
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    ),
+)

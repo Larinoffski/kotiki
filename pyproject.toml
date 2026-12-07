@@ -1,0 +1,55 @@
+[project]
+name = "kotiki"
+version = "0.1.0"
+description = "A shared pixel-cat board game"
+requires-python = ">=3.15,<3.16"
+dependencies = [
+    "alembic>=1.17,<2",
+    "asyncpg>=0.32,<1",
+    "fastapi>=0.128,<1",
+    "sqlalchemy[asyncio]>=2.0,<3",
+    "uvicorn[standard]>=0.40,<1",
+]
+
+[dependency-groups]
+dev = [
+    "bandit>=1.8,<2",
+    "httpx>=0.28,<1",
+    "mypy>=1.19,<2",
+    "pip-audit>=2.9,<3",
+    "pytest>=9,<10",
+    "pytest-cov>=7,<8",
+    "ruff>=0.14,<1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-config --strict-markers"
+
+[tool.coverage.run]
+branch = true
+source = ["kotiki"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 88
+target-version = "py315"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "ASYNC"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S101"]
+
+[tool.mypy]
+python_version = "3.15"
+strict = true
+packages = ["kotiki"]
+mypy_path = "src"
+
+[tool.bandit]
+exclude_dirs = ["tests"]
