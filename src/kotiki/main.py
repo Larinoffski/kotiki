@@ -1,8 +1,13 @@
 """ASGI application entry point."""
 
+import os
+
 from fastapi import FastAPI
 
+from kotiki.config import BoardSettings
+
 app = FastAPI()
+app.state.board_settings = BoardSettings.from_environment(os.environ)
 
 
 @app.get("/healthz")
