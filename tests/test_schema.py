@@ -41,7 +41,13 @@ def test_initial_migration_creates_game_tables_and_is_idempotent() -> None:
     schema = asyncio.run(inspect_schema())
 
     assert {"players", "cats", "alembic_version"} <= schema["tables"]
-    assert schema["players"] == ["id", "name", "session_expires_at", "team"]
+    assert schema["players"] == [
+        "id",
+        "last_placed_at",
+        "name",
+        "session_expires_at",
+        "team",
+    ]
     assert schema["cats"] == [
         "color",
         "event_id",

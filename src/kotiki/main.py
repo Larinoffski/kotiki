@@ -5,18 +5,20 @@ import re
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from typing import Any, Literal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid7
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import func, insert, select
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from sqlalchemy import func, insert, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from kotiki.config import BoardSettings
 from kotiki.database import database_url_from_environment
-from kotiki.models import players
+from kotiki.models import cats, players
 
 SESSION_COOKIE_NAME = "kotiki_session"
 SESSION_TTL_SECONDS = 86_400
@@ -37,6 +39,26 @@ class SessionInput(BaseModel):
         if PLAYER_NAME_PATTERN.fullmatch(name) is None:
             raise ValueError("Name contains unsupported characters")
         return name
+
+
+class CatColor(StrEnum):
+    """Supported cat colors, shared with the canvas palette."""
+
+    CORAL = "#ff595e"
+    GOLD = "#ffca3a"
+    LIME = "#8ac926"
+    BLUE = "#1982c4"
+    PURPLE = "#6a4c93"
+
+
+class PlacementInput(BaseModel):
+    """Validated coordinates and color for one cat placement."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    x: StrictInt
+    y: StrictInt
+    color: CatColor
 
 
 class JsonRequestRoute(APIRoute):
@@ -146,6 +168,95 @@ async def create_session(
     response.headers["Cache-Control"] = "no-store"
     response.status_code = 201
     return {"name": payload.name, "team": payload.team}
+
+
+@session_router.post("/cats")
+async def place_cat(
+    payload: PlacementInput, request: Request, response: Response
+) -> dict[str, int | str]:
+    """Place or replace a cat on the shared board."""
+    board_size = request.app.state.board_settings.board_size
+    if not 0 <= payload.x < board_size or not 0 <= payload.y < board_size:
+        raise HTTPException(status_code=422, detail="Coordinates are outside the board")
+
+    session_cookie = request.cookies.get(SESSION_COOKIE_NAME)
+    try:
+        player_id = UUID(session_cookie) if session_cookie is not None else None
+    except ValueError:
+        player_id = None
+    if player_id is None:
+        raise HTTPException(status_code=401, detail="A valid session is required")
+
+    engine: AsyncEngine = request.app.state.engine
+    async with engine.begin() as connection:
+        player = (
+            (
+                await connection.execute(
+                    select(
+                        players.c.team,
+                        players.c.session_expires_at,
+                        players.c.last_placed_at,
+                    )
+                    .where(players.c.id == player_id)
+                    .with_for_update()
+                )
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if player is None:
+            raise HTTPException(status_code=401, detail="A valid session is required")
+
+        database_now: datetime = (
+            await connection.execute(select(func.clock_timestamp()))
+        ).scalar_one()
+        if player["session_expires_at"] <= database_now:
+            raise HTTPException(status_code=401, detail="A valid session is required")
+
+        last_placed_at = player["last_placed_at"]
+        if last_placed_at is not None and last_placed_at > database_now - timedelta(
+            seconds=1
+        ):
+            raise HTTPException(
+                status_code=429,
+                detail="Placement cooldown is active",
+                headers={"Retry-After": "1"},
+            )
+
+        placement = pg_insert(cats).values(
+            x=payload.x,
+            y=payload.y,
+            color=payload.color.value,
+            team=player["team"],
+            player_id=player_id,
+            event_id=uuid7(),
+            placed_at=database_now,
+        )
+        await connection.execute(
+            placement.on_conflict_do_update(
+                index_elements=[cats.c.x, cats.c.y],
+                set_={
+                    "color": payload.color.value,
+                    "team": player["team"],
+                    "player_id": player_id,
+                    "event_id": placement.excluded.event_id,
+                    "placed_at": placement.excluded.placed_at,
+                },
+            )
+        )
+        await connection.execute(
+            update(players)
+            .where(players.c.id == player_id)
+            .values(last_placed_at=func.clock_timestamp())
+        )
+
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "x": payload.x,
+        "y": payload.y,
+        "color": payload.color.value,
+        "team": player["team"],
+    }
 
 
 app.include_router(session_router)
