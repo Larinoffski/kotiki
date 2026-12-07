@@ -21,6 +21,7 @@ players = Table(
     Column("name", String, nullable=False),
     Column("team", String, nullable=False),
     Column("session_expires_at", DateTime(timezone=True), nullable=False),
+    Column("last_placed_at", DateTime(timezone=True), nullable=True),
 )
 
 cats = Table(
