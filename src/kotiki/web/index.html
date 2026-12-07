@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5efe3">
+    <title>Kotiki — shared cat canvas</title>
+    <link rel="stylesheet" href="/assets/app.css">
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <main class="layout">
+      <header class="intro">
+        <p class="eyebrow">A shared pixel canvas</p>
+        <h1>Kotiki</h1>
+        <p>Claim a pixel for your team. The newest cat takes the spot.</p>
+      </header>
+
+      <section class="panel join-panel" aria-labelledby="join-title">
+        <h2 id="join-title">Join the game</h2>
+        <form id="join-form">
+          <label for="player-name">Player name</label>
+          <input id="player-name" name="name" maxlength="32" pattern="[A-Za-z0-9_.:\-]+" autocomplete="nickname" required>
+          <label for="team">Team</label>
+          <select id="team" name="team">
+            <option value="red">Red</option>
+            <option value="blue">Blue</option>
+          </select>
+          <button type="submit">Join</button>
+        </form>
+        <p id="join-status" class="status" role="status" aria-live="polite">Join to place a cat.</p>
+      </section>
+
+      <section class="panel game-panel" aria-labelledby="board-title">
+        <div class="board-heading">
+          <div>
+            <h2 id="board-title">The canvas</h2>
+            <p id="field-status" class="status" role="status" aria-live="polite">Connecting to the field…</p>
+          </div>
+          <span id="field-size" class="field-size"></span>
+        </div>
+
+        <div class="board-wrap">
+          <canvas id="field" tabindex="0" aria-label="Shared cat canvas. Use arrow keys to inspect cells."></canvas>
+        </div>
+
+        <div class="controls">
+          <div class="cell-details" id="cell-details" role="status" aria-live="polite">Select a cell to inspect it.</div>
+          <label for="color">Cat color</label>
+          <select id="color">
+            <!-- COLOR_OPTIONS -->
+          </select>
+          <button id="place-cat" type="button" disabled>Place cat</button>
+        </div>
+        <p class="hint">Hover, click, tap, or use the arrow keys to inspect a cell. Placing a cat replaces the current one.</p>
+      </section>
+    </main>
+  </body>
+</html>

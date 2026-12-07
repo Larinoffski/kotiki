@@ -6,15 +6,19 @@ from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from html import escape
+from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID, uuid4, uuid7
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from starlette.middleware.base import RequestResponseEndpoint
 
 from kotiki.config import BoardSettings
 from kotiki.database import database_url_from_environment
@@ -23,6 +27,7 @@ from kotiki.models import cats, players
 SESSION_COOKIE_NAME = "kotiki_session"
 SESSION_TTL_SECONDS = 86_400
 PLAYER_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.:-]{1,32}")
+WEB_DIR = Path(__file__).parent / "web"
 
 
 class SessionInput(BaseModel):
@@ -112,6 +117,41 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(lifespan=lifespan)
 session_router = APIRouter(prefix="/api", route_class=JsonRequestRoute)
+
+
+@app.middleware("http")
+async def add_security_headers(
+    request: Request, call_next: RequestResponseEndpoint
+) -> Response:
+    """Set browser security headers on API responses and page assets."""
+    response = await call_next(request)
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; base-uri 'none'; form-action 'self'; "
+        "frame-ancestors 'none'"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.scheme == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return response
+
+
+@app.get("/", response_class=HTMLResponse)
+async def canvas_page() -> HTMLResponse:
+    """Serve the browser game and its backend-defined color palette."""
+    page = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    palette = "\n".join(
+        f'<option value="{escape(color.value)}">{escape(color.name.title())}</option>'
+        for color in CatColor
+    )
+    return HTMLResponse(page.replace("<!-- COLOR_OPTIONS -->", palette))
+
+
+@app.get("/assets/{asset_name}")
+async def web_asset(asset_name: Literal["app.js", "app.css"]) -> FileResponse:
+    """Serve the small, fixed set of browser assets."""
+    return FileResponse(WEB_DIR / asset_name)
 
 
 @app.get("/healthz")
