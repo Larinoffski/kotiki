@@ -61,6 +61,23 @@ class PlacementInput(BaseModel):
     color: CatColor
 
 
+class CatSnapshot(BaseModel):
+    """Public fields for one occupied cell."""
+
+    x: int
+    y: int
+    color: CatColor
+    team: Literal["red", "blue"]
+
+
+class FieldSnapshot(BaseModel):
+    """Sparse board snapshot and its configured dimensions."""
+
+    board_size: int = Field(serialization_alias="N")
+    cell_pixels: int = Field(serialization_alias="k")
+    cats: list[CatSnapshot]
+
+
 class JsonRequestRoute(APIRoute):
     """Reject non-JSON bodies before FastAPI parses typed request models."""
 
@@ -257,6 +274,27 @@ async def place_cat(
         "color": payload.color.value,
         "team": player["team"],
     }
+
+
+@app.get("/api/field", response_model=FieldSnapshot)
+async def read_field(request: Request, response: Response) -> FieldSnapshot:
+    """Return occupied cells as a sparse public snapshot."""
+    engine: AsyncEngine = request.app.state.engine
+    async with engine.connect() as connection:
+        result = await connection.execute(
+            select(cats.c.x, cats.c.y, cats.c.color, cats.c.team).order_by(
+                cats.c.y, cats.c.x
+            )
+        )
+        cells = [CatSnapshot(**row) for row in result.mappings()]
+
+    settings: BoardSettings = request.app.state.board_settings
+    response.headers["Cache-Control"] = "no-store"
+    return FieldSnapshot(
+        board_size=settings.board_size,
+        cell_pixels=settings.cell_pixels,
+        cats=cells,
+    )
 
 
 app.include_router(session_router)
