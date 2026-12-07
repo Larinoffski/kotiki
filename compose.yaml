@@ -16,6 +16,25 @@ services:
       timeout: 5s
       retries: 10
 
+  migrate:
+    image: kotiki-app:${APP_BUILD_TARGET:?}
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+      target: ${APP_BUILD_TARGET:?}
+    user: ${APP_USER:?}
+    working_dir: /app
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    depends_on:
+      db:
+        condition: service_healthy
+
   app:
     image: kotiki-app:${APP_BUILD_TARGET:?}
     build:
@@ -32,11 +51,13 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:?}
       POSTGRES_USER: ${POSTGRES_USER:?}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      BOARD_SIZE: ${BOARD_SIZE:?}
+      CELL_PIXELS: ${CELL_PIXELS:?}
     ports:
       - "127.0.0.1:${APP_PORT:?}:8000"
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   tooling:
     image: kotiki-app:dev
@@ -51,6 +72,7 @@ services:
       - ./pyproject.toml:/workspace/pyproject.toml:ro
       - ./src:/workspace/src
       - ./tests:/workspace/tests
+      - ./migrations:/workspace/migrations
     profiles: [tooling]
 
 volumes:

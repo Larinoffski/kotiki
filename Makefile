@@ -36,10 +36,10 @@ test: ## Run tests
 	$(COMPOSE) run --build --rm -e COVERAGE_FILE=/tmp/.coverage -e PYTEST_ADDOPTS='-p no:cacheprovider' app pytest --cov=kotiki --cov-report=term-missing
 
 lint: ## Run linters and static analysis
-	$(COMPOSE) run --build --rm --no-deps -e XDG_CACHE_HOME=/tmp/cache app sh -ec 'ruff check src tests && ruff format --check src tests && mypy src/kotiki && bandit -q -r src/kotiki && pip-audit --strict'
+	$(COMPOSE) run --build --rm --no-deps -e XDG_CACHE_HOME=/tmp/cache app sh -ec 'ruff check src tests migrations && ruff format --check src tests migrations && mypy src/kotiki && bandit -q -r src/kotiki && pip-audit --strict'
 
 fmt: ## Format code
-	$(COMPOSE) run --build --rm --no-deps tooling sh -ec 'ruff format src tests && ruff check --fix src tests'
+	$(COMPOSE) run --build --rm --no-deps tooling sh -ec 'ruff format src tests migrations && ruff check --fix src tests migrations'
 
 hooks: ## Install the pre-commit hook from .githooks/
 	git config core.hooksPath .githooks
