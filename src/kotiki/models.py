@@ -20,6 +20,7 @@ players = Table(
     Column("id", Uuid(as_uuid=True), primary_key=True),
     Column("name", String, nullable=False),
     Column("team", String, nullable=False),
+    Column("session_expires_at", DateTime(timezone=True), nullable=False),
 )
 
 cats = Table(

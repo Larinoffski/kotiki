@@ -1,16 +1,151 @@
 """ASGI application entry point."""
 
 import os
+import re
+from collections.abc import AsyncIterator, Callable, Coroutine
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
+from uuid import UUID, uuid4
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import func, insert, select
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from kotiki.config import BoardSettings
+from kotiki.database import database_url_from_environment
+from kotiki.models import players
 
-app = FastAPI()
-app.state.board_settings = BoardSettings.from_environment(os.environ)
+SESSION_COOKIE_NAME = "kotiki_session"
+SESSION_TTL_SECONDS = 86_400
+PLAYER_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.:-]{1,32}")
+
+
+class SessionInput(BaseModel):
+    """Validated input for joining a team."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=32)
+    team: Literal["red", "blue"]
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, name: str) -> str:
+        if PLAYER_NAME_PATTERN.fullmatch(name) is None:
+            raise ValueError("Name contains unsupported characters")
+        return name
+
+
+class JsonRequestRoute(APIRoute):
+    """Reject non-JSON bodies before FastAPI parses typed request models."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        original_handler = super().get_route_handler()
+
+        async def route_handler(request: Request) -> Response:
+            content_type = request.headers.get("content-type", "")
+            media_type = content_type.split(";", maxsplit=1)[0].strip().lower()
+            if media_type != "application/json":
+                raise HTTPException(
+                    status_code=415,
+                    detail="Content-Type must be application/json",
+                )
+            return await original_handler(request)
+
+        return route_handler
+
+
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    """Create and dispose the shared database engine with the app process."""
+    application.state.engine = create_async_engine(database_url_from_environment())
+    application.state.app_env = os.environ.get("APP_ENV", "dev")
+    application.state.board_settings = BoardSettings.from_environment(os.environ)
+    try:
+        yield
+    finally:
+        engine: AsyncEngine = application.state.engine
+        await engine.dispose()
+
+
+app = FastAPI(lifespan=lifespan)
+session_router = APIRouter(prefix="/api", route_class=JsonRequestRoute)
 
 
 @app.get("/healthz")
 async def health_check() -> dict[str, str]:
     """Report that the application process is ready to serve requests."""
     return {"status": "ok"}
+
+
+@session_router.post("/session")
+async def create_session(
+    payload: SessionInput, request: Request, response: Response
+) -> dict[str, str]:
+    """Create or resume a short-lived anonymous player session."""
+    engine: AsyncEngine = request.app.state.engine
+    session_cookie = request.cookies.get(SESSION_COOKIE_NAME)
+    if session_cookie is not None:
+        try:
+            session_id = UUID(session_cookie)
+        except ValueError:
+            session_id = None
+
+        if session_id is not None:
+            async with engine.connect() as connection:
+                existing = (
+                    (
+                        await connection.execute(
+                            select(
+                                players.c.name,
+                                players.c.team,
+                            ).where(
+                                players.c.id == session_id,
+                                players.c.session_expires_at > func.now(),
+                            )
+                        )
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+
+            if existing is not None:
+                if existing["name"] != payload.name or existing["team"] != payload.team:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="This session is already assigned to another identity",
+                    )
+                response.status_code = 200
+                response.headers["Cache-Control"] = "no-store"
+                return {"name": payload.name, "team": payload.team}
+
+    session_id = uuid4()
+    expires_at = datetime.now(UTC) + timedelta(seconds=SESSION_TTL_SECONDS)
+    async with engine.begin() as connection:
+        await connection.execute(
+            insert(players).values(
+                id=session_id,
+                name=payload.name,
+                team=payload.team,
+                session_expires_at=expires_at,
+            )
+        )
+
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=str(session_id),
+        max_age=SESSION_TTL_SECONDS,
+        path="/api",
+        secure=request.app.state.app_env in {"staging", "production"},
+        httponly=True,
+        samesite="lax",
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.status_code = 201
+    return {"name": payload.name, "team": payload.team}
+
+
+app.include_router(session_router)
