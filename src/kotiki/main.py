@@ -1,5 +1,6 @@
 """ASGI application entry point."""
 
+import asyncio
 import os
 import re
 from collections.abc import AsyncIterator, Callable, Coroutine
@@ -23,6 +24,7 @@ from starlette.middleware.base import RequestResponseEndpoint
 from kotiki.config import BoardSettings
 from kotiki.database import database_url_from_environment
 from kotiki.metering import CatPlacementEvent, metering_subject_id
+from kotiki.metering_sender import MeteringSender
 from kotiki.models import cats, outbox, players
 
 SESSION_COOKIE_NAME = "kotiki_session"
@@ -109,9 +111,41 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.engine = create_async_engine(database_url_from_environment())
     application.state.app_env = os.environ.get("APP_ENV", "dev")
     application.state.board_settings = BoardSettings.from_environment(os.environ)
+    metering_url = os.environ.get("METERING_URL")
+    metering_token = os.environ.get("METERING_TOKEN")
+    sender: MeteringSender | None = None
+    sender_task: asyncio.Task[None] | None = None
+    try:
+        if bool(metering_url) != bool(metering_token):
+            raise ValueError(
+                "METERING_URL and METERING_TOKEN must be configured together"
+            )
+        if metering_url and metering_token:
+            sender = MeteringSender(
+                application.state.engine,
+                metering_url,
+                metering_token,
+            )
+            application.state.metering_sender = sender
+            sender_task = asyncio.create_task(
+                sender.run(), name="metering-outbox-sender"
+            )
+    except BaseException:
+        await application.state.engine.dispose()
+        raise
     try:
         yield
     finally:
+        if sender_task is not None:
+            sender_task.cancel()
+            try:
+                await sender_task
+            except asyncio.CancelledError:
+                pass
+            except RuntimeError:
+                pass
+        if sender is not None:
+            await sender.aclose()
         engine: AsyncEngine = application.state.engine
         await engine.dispose()
 
