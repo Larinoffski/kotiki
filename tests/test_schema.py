@@ -28,8 +28,14 @@ def test_initial_migration_creates_game_tables_and_is_idempotent() -> None:
                     "cats": sorted(
                         column["name"] for column in schema.get_columns("cats")
                     ),
+                    "outbox": sorted(
+                        column["name"] for column in schema.get_columns("outbox")
+                    ),
                     "cat_primary_key": sorted(
                         schema.get_pk_constraint("cats")["constrained_columns"]
+                    ),
+                    "outbox_primary_key": sorted(
+                        schema.get_pk_constraint("outbox")["constrained_columns"]
                     ),
                     "cat_foreign_keys": schema.get_foreign_keys("cats"),
                 }
@@ -40,7 +46,7 @@ def test_initial_migration_creates_game_tables_and_is_idempotent() -> None:
 
     schema = asyncio.run(inspect_schema())
 
-    assert {"players", "cats", "alembic_version"} <= schema["tables"]
+    assert {"players", "cats", "outbox", "alembic_version"} <= schema["tables"]
     assert schema["players"] == [
         "id",
         "last_placed_at",
@@ -58,9 +64,20 @@ def test_initial_migration_creates_game_tables_and_is_idempotent() -> None:
         "y",
     ]
     assert schema["cat_primary_key"] == ["x", "y"]
+    assert schema["outbox"] == [
+        "attempts",
+        "event_id",
+        "meter",
+        "occurred_at",
+        "quantity",
+        "status",
+        "subject_id",
+        "tenant_id",
+    ]
+    assert schema["outbox_primary_key"] == ["event_id"]
     foreign_key = schema["cat_foreign_keys"][0]
     assert foreign_key["name"] == "fk_cats_player_id_players"
     assert foreign_key["constrained_columns"] == ["player_id"]
     assert foreign_key["referred_table"] == "players"
     assert foreign_key["referred_columns"] == ["id"]
-    assert set(metadata.tables) == {"players", "cats"}
+    assert set(metadata.tables) == {"players", "cats", "outbox"}

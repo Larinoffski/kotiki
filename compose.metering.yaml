@@ -1,0 +1,8 @@
+include:
+  - https://github.com/Larinoffski/gohl.git#v1.0.0:deploy/compose.include.yaml
+
+services:
+  app:
+    environment:
+      METERING_URL: http://metering-app:8080
+      METERING_TOKEN: ${METERING_TOKEN:?}

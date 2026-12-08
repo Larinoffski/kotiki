@@ -7,9 +7,10 @@ export APP_BUILD_TARGET := $(if $(filter staging production,$(ENV)),prod,dev)
 export APP_USER := $(if $(filter staging production,$(ENV)),10001:10001,$(HOST_UID):$(HOST_GID))
 
 COMPOSE = docker compose -f compose.yaml --env-file "$(ENV_FILE)"
+METERING_COMPOSE = $(COMPOSE) -f compose.metering.yaml
 
 .DEFAULT_GOAL := help
-.PHONY: help config up down ps logs sh test lint fmt hooks
+.PHONY: help config config-metering up up-metering down down-metering ps logs sh test lint fmt hooks
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -17,11 +18,20 @@ help: ## Show available targets
 config: ## Validate Compose for ENV without printing values
 	$(COMPOSE) config -q
 
+config-metering: ## Validate the opt-in metering stack for ENV without printing values
+	$(METERING_COMPOSE) config -q
+
 up: ## Start services in the background
 	$(COMPOSE) up -d --build app db
 
 down: ## Stop services
 	$(COMPOSE) down
+
+up-metering: ## Start the app, database, and opt-in metering service
+	$(METERING_COMPOSE) up -d --build app db metering-app
+
+down-metering: ## Stop the opt-in metering stack
+	$(METERING_COMPOSE) down
 
 ps: ## List services
 	$(COMPOSE) ps

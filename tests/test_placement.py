@@ -3,11 +3,14 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from uuid import UUID
+from datetime import datetime
+from hashlib import sha256
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from sqlalchemy import func, select, text, update
+from sqlalchemy.exc import IntegrityError
 
 from kotiki.main import app
 from kotiki.models import cats, players
@@ -35,6 +38,7 @@ def test_player_can_place_cat_and_receives_server_team_and_uuid7_event() -> None
             response = await client.post(
                 "/api/cats", json={"x": 12, "y": 23, "color": "#ff595e"}
             )
+            player_id = UUID(client.cookies["kotiki_session"])
             async with app.state.engine.connect() as connection:
                 cat = (
                     (
@@ -45,9 +49,19 @@ def test_player_can_place_cat_and_receives_server_team_and_uuid7_event() -> None
                     .mappings()
                     .one()
                 )
-            return response, dict(cat)
+                event = (
+                    (
+                        await connection.execute(
+                            text("SELECT * FROM outbox WHERE event_id = :event_id"),
+                            {"event_id": cat["event_id"]},
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+            return response, dict(cat), dict(event), player_id
 
-    response, cat = asyncio.run(place_and_read())
+    response, cat, event, player_id = asyncio.run(place_and_read())
 
     assert response.status_code == 200
     assert response.json() == {"x": 12, "y": 23, "color": "#ff595e", "team": "red"}
@@ -56,6 +70,18 @@ def test_player_can_place_cat_and_receives_server_team_and_uuid7_event() -> None
     assert cat["color"] == "#ff595e"
     assert cat["event_id"].version == 7
     assert cat["placed_at"] is not None
+    assert event["event_id"] == cat["event_id"]
+    assert event["tenant_id"] == "red"
+    assert (
+        event["subject_id"]
+        == sha256(b"kotiki:metering:subject:v1:" + player_id.bytes).hexdigest()
+    )
+    assert event["subject_id"] != str(player_id)
+    assert event["meter"] == "cats_placed"
+    assert event["quantity"] == 1
+    assert event["occurred_at"] == cat["placed_at"]
+    assert event["status"] == "pending"
+    assert event["attempts"] == 0
 
 
 @pytest.mark.parametrize(
@@ -76,11 +102,23 @@ def test_invalid_placement_payload_is_rejected(payload: dict[str, object]) -> No
     async def request() -> httpx.Response:
         async with client_context() as client:
             await join(client, "Mochi", "red")
-            return await client.post("/api/cats", json=payload)
+            player_id = UUID(client.cookies["kotiki_session"])
+            response = await client.post("/api/cats", json=payload)
+            async with app.state.engine.connect() as connection:
+                event_count = await connection.scalar(
+                    text("SELECT count(*) FROM outbox WHERE subject_id = :subject_id"),
+                    {
+                        "subject_id": sha256(
+                            b"kotiki:metering:subject:v1:" + player_id.bytes
+                        ).hexdigest()
+                    },
+                )
+            return response, event_count
 
-    response = asyncio.run(request())
+    response, event_count = asyncio.run(request())
 
     assert response.status_code == 422
+    assert event_count == 0
 
 
 @pytest.mark.parametrize(
@@ -127,7 +165,11 @@ def test_expired_session_cannot_place_cat() -> None:
 
 def test_other_player_can_replace_cat_but_previous_player_remains_limited() -> None:
     async def run_placements() -> tuple[
-        httpx.Response, httpx.Response, httpx.Response, dict[str, object]
+        httpx.Response,
+        httpx.Response,
+        httpx.Response,
+        dict[str, object],
+        list[dict[str, object]],
     ]:
         async with client_context() as first_client:
             async with httpx.AsyncClient(
@@ -136,6 +178,8 @@ def test_other_player_can_replace_cat_but_previous_player_remains_limited() -> N
             ) as second_client:
                 await join(first_client, "Mochi", "red")
                 await join(second_client, "Pocky", "blue")
+                first_player_id = UUID(first_client.cookies["kotiki_session"])
+                second_player_id = UUID(second_client.cookies["kotiki_session"])
                 first = await first_client.post(
                     "/api/cats", json={"x": 1, "y": 1, "color": "#ff595e"}
                 )
@@ -155,9 +199,39 @@ def test_other_player_can_replace_cat_but_previous_player_remains_limited() -> N
                         .mappings()
                         .one()
                     )
-                return first, replacement, limited, dict(cat)
+                    events = (
+                        (
+                            await connection.execute(
+                                text(
+                                    "SELECT * FROM outbox "
+                                    "WHERE subject_id IN "
+                                    "(:first_subject, :second_subject) "
+                                    "ORDER BY tenant_id"
+                                ),
+                                {
+                                    "first_subject": sha256(
+                                        b"kotiki:metering:subject:v1:"
+                                        + first_player_id.bytes
+                                    ).hexdigest(),
+                                    "second_subject": sha256(
+                                        b"kotiki:metering:subject:v1:"
+                                        + second_player_id.bytes
+                                    ).hexdigest(),
+                                },
+                            )
+                        )
+                        .mappings()
+                        .all()
+                    )
+                return (
+                    first,
+                    replacement,
+                    limited,
+                    dict(cat),
+                    [dict(row) for row in events],
+                )
 
-    first, replacement, limited, cat = asyncio.run(run_placements())
+    first, replacement, limited, cat, events = asyncio.run(run_placements())
 
     assert first.status_code == 200
     assert replacement.status_code == 200
@@ -166,6 +240,97 @@ def test_other_player_can_replace_cat_but_previous_player_remains_limited() -> N
     assert cat["color"] == "#1982c4"
     assert limited.status_code == 429
     assert limited.headers["retry-after"] == "1"
+    assert len(events) == 2
+    assert events[0]["event_id"] != events[1]["event_id"]
+    assert {event["tenant_id"] for event in events} == {"red", "blue"}
+
+
+def test_outbox_insert_failure_rolls_back_cell_replacement_and_cooldown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fail_duplicate_event_insert() -> tuple[
+        dict[str, object], datetime, UUID, datetime
+    ]:
+        async with client_context() as client:
+            await join(client, "Mochi", "red")
+            player_id = UUID(client.cookies["kotiki_session"])
+            first = await client.post(
+                "/api/cats", json={"x": 20, "y": 20, "color": "#ff595e"}
+            )
+            assert first.status_code == 200
+            async with app.state.engine.connect() as connection:
+                previous_cat = (
+                    (
+                        await connection.execute(
+                            select(cats).where(cats.c.x == 20, cats.c.y == 20)
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+            fixed_event_id = uuid4()
+            async with app.state.engine.begin() as connection:
+                await connection.execute(
+                    text(
+                        "INSERT INTO outbox "
+                        "(event_id, tenant_id, subject_id, meter, quantity, "
+                        "occurred_at) VALUES "
+                        "(:event_id, 'red', :subject_id, 'cats_placed', 1, now())"
+                    ),
+                    {
+                        "event_id": fixed_event_id,
+                        "subject_id": sha256(
+                            b"kotiki:metering:subject:v1:" + player_id.bytes
+                        ).hexdigest(),
+                    },
+                )
+                await connection.execute(
+                    update(players)
+                    .where(players.c.id == player_id)
+                    .values(
+                        last_placed_at=text("clock_timestamp() - interval '2 seconds'")
+                    )
+                )
+                cooldown_before = await connection.scalar(
+                    select(players.c.last_placed_at).where(players.c.id == player_id)
+                )
+
+            monkeypatch.setattr("kotiki.main.uuid7", lambda: fixed_event_id)
+            with pytest.raises(IntegrityError):
+                await client.post(
+                    "/api/cats", json={"x": 20, "y": 20, "color": "#1982c4"}
+                )
+
+            async with app.state.engine.connect() as connection:
+                current_cat = (
+                    (
+                        await connection.execute(
+                            select(cats).where(cats.c.x == 20, cats.c.y == 20)
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+                cooldown_after = await connection.scalar(
+                    select(players.c.last_placed_at).where(players.c.id == player_id)
+                )
+            return (
+                dict(current_cat),
+                cooldown_after,
+                previous_cat["event_id"],
+                cooldown_before,
+            )
+
+    async def run_test() -> tuple[dict[str, object], datetime, UUID, datetime]:
+        return await fail_duplicate_event_insert()
+
+    current_cat, cooldown_after, original_event_id, cooldown_before = asyncio.run(
+        run_test()
+    )
+
+    assert current_cat["event_id"] == original_event_id
+    assert current_cat["color"] == "#ff595e"
+    assert cooldown_after == cooldown_before
 
 
 def test_backdated_cooldown_allows_another_placement() -> None:

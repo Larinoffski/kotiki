@@ -42,6 +42,14 @@ jobs:
           persist-credentials: false
       - run: make config ENV=${{ matrix.env }} ENV_FILE=.env.example
 
+  compose-metering:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make config-metering ENV=test ENV_FILE=.env.example
+
   pr-title:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest

@@ -20,6 +20,22 @@ Open [http://localhost:8000](http://localhost:8000) to play. The board refreshes
 
 Environments and secrets: [envs/README.md](envs/README.md).
 
+## Optional metering service
+
+To run the opt-in Gohl metering service, set `METERING_IMAGE` and the metering
+credentials in `.env.dev`, then start the application stack with:
+
+```sh
+make up-metering
+```
+
+This target starts `app`, `db`, and `metering-app`. Validate the remote Compose
+include without pulling images using `make config-metering ENV=test
+ENV_FILE=.env.example`; stop the stack with `make down-metering`. The remote
+include is pinned to Gohl `v1.0.0`, and `METERING_IMAGE` is pinned to its
+registry digest in `.env.example`. Update the include version and image digest
+together when changing Gohl releases. See [ADR 0022](docs/adr/0022-opt-in-gohl-compose-include.md).
+
 ## Project structure
 
 - `compose.yaml` defines the development and test stack.
