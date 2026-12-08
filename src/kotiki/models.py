@@ -1,6 +1,8 @@
 """SQLAlchemy Core table definitions for the first release."""
 
 from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
     Column,
     DateTime,
     ForeignKey,
@@ -44,4 +46,22 @@ cats = Table(
         nullable=False,
         server_default=func.now(),
     ),
+)
+
+outbox = Table(
+    "outbox",
+    metadata,
+    Column("event_id", Uuid(as_uuid=True), primary_key=True),
+    Column("tenant_id", String(128), nullable=False),
+    Column("subject_id", String(128), nullable=False),
+    Column("meter", String(64), nullable=False),
+    Column("quantity", BigInteger, nullable=False),
+    Column("occurred_at", DateTime(timezone=True), nullable=False),
+    Column("status", String(16), nullable=False, server_default="pending"),
+    Column("attempts", Integer, nullable=False, server_default="0"),
+    CheckConstraint(
+        "quantity BETWEEN 0 AND 9007199254740991", name="ck_outbox_quantity_range"
+    ),
+    CheckConstraint("status IN ('pending', 'sent', 'failed')", name="ck_outbox_status"),
+    CheckConstraint("attempts >= 0", name="ck_outbox_attempts_nonnegative"),
 )

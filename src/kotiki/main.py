@@ -22,7 +22,8 @@ from starlette.middleware.base import RequestResponseEndpoint
 
 from kotiki.config import BoardSettings
 from kotiki.database import database_url_from_environment
-from kotiki.models import cats, players
+from kotiki.metering import CatPlacementEvent, metering_subject_id
+from kotiki.models import cats, outbox, players
 
 SESSION_COOKIE_NAME = "kotiki_session"
 SESSION_TTL_SECONDS = 86_400
@@ -280,13 +281,22 @@ async def place_cat(
                 headers={"Retry-After": "1"},
             )
 
+        event_id = uuid7()
+        metering_event = CatPlacementEvent(
+            event_id=event_id,
+            tenant_id=player["team"],
+            subject_id=metering_subject_id(player_id),
+            meter="cats_placed",
+            quantity=1,
+            occurred_at=database_now,
+        )
         placement = pg_insert(cats).values(
             x=payload.x,
             y=payload.y,
             color=payload.color.value,
             team=player["team"],
             player_id=player_id,
-            event_id=uuid7(),
+            event_id=event_id,
             placed_at=database_now,
         )
         await connection.execute(
@@ -301,6 +311,7 @@ async def place_cat(
                 },
             )
         )
+        await connection.execute(insert(outbox).values(**metering_event.model_dump()))
         await connection.execute(
             update(players)
             .where(players.c.id == player_id)
