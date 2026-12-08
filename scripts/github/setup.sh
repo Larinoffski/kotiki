@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Applies GitHub settings to the current repository:
-# - merges: squash only, PR title and description become the commit message, head branches are deleted;
+# - merges: squash only, PR title and description become the commit message, head branches are retained;
 # - security: secret scanning, push protection, Dependabot alerts;
 # - rulesets: ruleset-main.json (default branch), ruleset-tags.json (release tags v*).
 #
@@ -54,7 +54,7 @@ api -X PATCH "repos/$repo" --input - >/dev/null <<'JSON'
   "allow_rebase_merge": false,
   "squash_merge_commit_title": "PR_TITLE",
   "squash_merge_commit_message": "PR_BODY",
-  "delete_branch_on_merge": true,
+  "delete_branch_on_merge": false,
   "security_and_analysis": {
     "secret_scanning": { "status": "enabled" },
     "secret_scanning_push_protection": { "status": "enabled" }
