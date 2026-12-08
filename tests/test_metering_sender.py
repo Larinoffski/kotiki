@@ -49,8 +49,10 @@ def test_sender_posts_batches_of_at_most_one_thousand_in_event_id_order() -> Non
             def handler(request: httpx.Request) -> httpx.Response:
                 payload = json.loads(request.read())
                 assert request.url.path == "/v1/events"
-                assert isinstance(payload[0]["event_id"], str)
-                sent.append([event["event_id"] for event in payload])
+                assert isinstance(payload, dict)
+                assert isinstance(payload["events"], list)
+                assert isinstance(payload["events"][0]["event_id"], str)
+                sent.append([event["event_id"] for event in payload["events"]])
                 return httpx.Response(200)
 
             client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
@@ -261,7 +263,9 @@ def test_lost_success_response_replays_same_ids_and_remote_deduplicates() -> Non
                 nonlocal acceptance_count, requests
                 requests += 1
                 payload = json.loads(request.read())
-                event_ids = [event["event_id"] for event in payload]
+                assert isinstance(payload, dict)
+                assert isinstance(payload["events"], list)
+                event_ids = [event["event_id"] for event in payload["events"]]
                 received_ids.append(event_ids)
                 acceptance_count += sum(
                     event_id not in accepted_ids for event_id in event_ids

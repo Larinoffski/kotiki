@@ -64,7 +64,7 @@ class MeteringSender:
 
     async def deliver_batch(self, rows: Sequence[Mapping[str, Any]]) -> None:
         """Retry one stable payload until accepted or permanently rejected."""
-        payload = [self._event_payload(row) for row in rows]
+        payload = {"events": [self._event_payload(row) for row in rows]}
         event_ids = [row["event_id"] for row in rows]
         attempt = 0
         while True:
