@@ -1,6 +1,8 @@
 """Browser page and static asset tests."""
 
 import asyncio
+import hashlib
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -36,11 +38,28 @@ def test_root_serves_playable_canvas_and_palette_from_cat_colors() -> None:
     assert 'id="join-form"' in response.text
     assert 'pattern="[A-Za-z0-9_.:\\-]+"' in response.text
     assert 'id="field"' in response.text
-    assert 'id="place-cat"' in response.text
+    assert 'id="place-cat"' not in response.text
     assert 'id="color"' in response.text
-    assert 'src="/assets/app.js"' in response.text
     for color in CatColor:
         assert f'value="{color.value}"' in response.text
+
+
+def test_page_loads_the_current_script_instead_of_a_cached_release() -> None:
+    async def check_script_url() -> None:
+        async with client_context() as client:
+            page = await client.get("/")
+            pattern = r'<script src="(/assets/app\.js\?v=[a-f0-9]+)"'
+            match = re.search(pattern, page.text)
+            assert match is not None
+            script = await client.get(match[1])
+
+        assert page.headers["cache-control"] == "no-cache"
+        assert script.status_code == 200
+        version = hashlib.sha256(script.content).hexdigest()[:16]
+        assert match[1] == f"/assets/app.js?v={version}"
+        assert "/api/session" in script.text
+
+    asyncio.run(check_script_url())
 
 
 def test_root_static_assets_are_served() -> None:
@@ -64,6 +83,7 @@ def test_web_page_openapi_documents_existing_game_apis() -> None:
     paths = app.openapi()["paths"]
 
     assert "/api/session" in paths
+    assert "get" in paths["/api/session"]
     assert "/api/cats" in paths
     assert "/api/field" in paths
 
@@ -81,7 +101,6 @@ def test_unauthorized_placement_requires_joining_again() -> None:
     ].split("if (response.status === 429)", 1)[0]
 
     assert "player = null" in unauthorized_branch
-    assert "placeButton.disabled = true" in unauthorized_branch
     assert "Join again" in unauthorized_branch
     assert (
         "player = null"
@@ -101,4 +120,16 @@ def test_conflicting_join_preserves_existing_player_session() -> None:
     )[0]
 
     assert "player = null" not in conflict_branch
-    assert "placeButton.disabled" not in conflict_branch
+
+
+def test_click_and_enter_place_the_selected_cat() -> None:
+    script = (Path(__file__).parents[1] / "src/kotiki/web/app.js").read_text()
+    click = script.split('canvas.addEventListener("click"', 1)[1].split("});", 1)[0]
+    assert "showCell(cell);" in click
+    assert "placeCat(cell)" in click
+    keyboard = script.split('canvas.addEventListener("keydown"', 1)[1]
+    enter = keyboard.split('event.key === "Enter"', 1)[1].split("return;", 1)[0]
+    assert "placeCat(selectedCell)" in enter
+    arrows = keyboard.split("const delta =", 1)[1].split("\n});", 1)[0]
+    assert "showCell(" in arrows
+    assert "placeCat(" not in arrows
