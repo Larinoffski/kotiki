@@ -48,7 +48,8 @@ def test_page_loads_the_current_script_instead_of_a_cached_release() -> None:
     async def check_script_url() -> None:
         async with client_context() as client:
             page = await client.get("/")
-            match = re.search(r'<script src="(/assets/app\.js\?v=[a-f0-9]+)"', page.text)
+            pattern = r'<script src="(/assets/app\.js\?v=[a-f0-9]+)"'
+            match = re.search(pattern, page.text)
             assert match is not None
             script = await client.get(match[1])
 
