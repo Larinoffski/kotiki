@@ -8,7 +8,6 @@ const canvas = document.querySelector("#field");
 const context = canvas.getContext("2d");
 const cellDetails = document.querySelector("#cell-details");
 const colorSelect = document.querySelector("#color");
-const placeButton = document.querySelector("#place-cat");
 
 let boardSize = 0;
 let cellPixels = 1;
@@ -17,6 +16,34 @@ let player = null;
 let selectedCell = null;
 let hoveredCell = null;
 let cooldownTimer = null;
+
+let placing = false;
+
+function showJoinedPlayer(session) {
+  player = session;
+  joinForm.elements.namedItem("name").value = player.name;
+  joinForm.elements.namedItem("team").value = player.team;
+  joinStatus.textContent = `Joined as ${player.name} on the ${player.team} team.`;
+}
+
+async function restoreSession() {
+  const joinButton = joinForm.querySelector('button[type="submit"]');
+  joinButton.disabled = true;
+  joinStatus.textContent = "Checking your session…";
+  try {
+    const response = await fetch("/api/session", { cache: "no-store" });
+    if (response.status === 401) {
+      joinStatus.textContent = "Join to place a cat.";
+      return;
+    }
+    if (!response.ok) throw new Error("Session request failed");
+    showJoinedPlayer(await response.json());
+  } catch {
+    joinStatus.textContent = "Could not restore your session. Join to continue.";
+  } finally {
+    joinButton.disabled = false;
+  }
+}
 
 function showCell(cell) {
   selectedCell = cell;
@@ -34,24 +61,19 @@ function drawField() {
     context.fillRect(cat.x * cellPixels, cat.y * cellPixels, cellPixels, cellPixels);
   }
 
-  const activeCell = hoveredCell || selectedCell;
-  if (activeCell) {
+  if (hoveredCell) {
     context.fillStyle = "#ffffff70";
-    context.fillRect(
-      activeCell.x * cellPixels,
-      activeCell.y * cellPixels,
-      cellPixels,
-      cellPixels,
-    );
-    if (cellPixels > 2) {
-      context.strokeStyle = "#29251f";
-      context.lineWidth = 1;
-      context.strokeRect(
-        activeCell.x * cellPixels + 0.5,
-        activeCell.y * cellPixels + 0.5,
-        cellPixels - 1,
-        cellPixels - 1,
-      );
+    context.fillRect(hoveredCell.x * cellPixels, hoveredCell.y * cellPixels, cellPixels, cellPixels);
+  }
+  if (selectedCell) {
+    context.strokeStyle = "#29251f";
+    context.lineWidth = 1;
+    const x = selectedCell.x * cellPixels;
+    const y = selectedCell.y * cellPixels;
+    if (cellPixels === 1) {
+      context.strokeRect(x - 0.5, y - 0.5, 2, 2);
+    } else {
+      context.strokeRect(x + 0.5, y + 0.5, cellPixels - 1, cellPixels - 1);
     }
   }
 }
@@ -111,9 +133,7 @@ joinForm.addEventListener("submit", async (event) => {
       const result = await response.json();
       throw new Error(result.detail || `Join failed (${response.status})`);
     }
-    player = await response.json();
-    joinStatus.textContent = `Joined as ${player.name} on the ${player.team} team.`;
-    placeButton.disabled = false;
+    showJoinedPlayer(await response.json());
   } catch (error) {
     joinStatus.textContent = error instanceof Error ? error.message : "Could not join the game.";
   }
@@ -131,12 +151,19 @@ canvas.addEventListener("pointerleave", () => {
   drawField();
 });
 
-canvas.addEventListener("pointerdown", (event) => {
+canvas.addEventListener("click", (event) => {
   const cell = cellAtPointer(event);
-  if (cell) showCell(cell);
+  if (!cell) return;
+  showCell(cell);
+  void placeCat(cell);
 });
 
 canvas.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    if (selectedCell && !event.repeat) void placeCat(selectedCell);
+    return;
+  }
   if (!boardSize || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
   event.preventDefault();
   hoveredCell = null;
@@ -153,22 +180,22 @@ canvas.addEventListener("keydown", (event) => {
   });
 });
 
-placeButton.addEventListener("click", async () => {
-  if (!player || !selectedCell) {
-    joinStatus.textContent = "Join the game and select a cell before placing a cat.";
+async function placeCat(cell) {
+  if (placing || cooldownTimer !== null) return;
+  if (!player) {
+    joinStatus.textContent = "Join to place a cat.";
     return;
   }
-  placeButton.disabled = true;
+  placing = true;
   joinStatus.textContent = "Placing cat…";
   try {
     const response = await fetch("/api/cats", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...selectedCell, color: colorSelect.value }),
+      body: JSON.stringify({ ...cell, color: colorSelect.value }),
     });
     if (response.status === 401) {
       player = null;
-      placeButton.disabled = true;
       joinStatus.textContent = "Your session expired. Join again to continue placing cats.";
       return;
     }
@@ -178,7 +205,6 @@ placeButton.addEventListener("click", async () => {
       window.clearTimeout(cooldownTimer);
       cooldownTimer = window.setTimeout(() => {
         cooldownTimer = null;
-        placeButton.disabled = false;
         joinStatus.textContent = `Joined as ${player.name} on the ${player.team} team.`;
       }, retryAfter * 1000);
       return;
@@ -196,8 +222,9 @@ placeButton.addEventListener("click", async () => {
   } catch (error) {
     joinStatus.textContent = error instanceof Error ? error.message : "Could not place the cat.";
   } finally {
-    if (cooldownTimer === null) placeButton.disabled = !player;
+    placing = false;
   }
-});
+}
 
+void restoreSession();
 void readField();
