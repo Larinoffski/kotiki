@@ -1,0 +1,6 @@
+# Project command allowances based on .claude/settings.json.
+prefix_rule(pattern = ["git", ["status", "diff", "log"]], decision = "allow")
+prefix_rule(
+    pattern = ["make", ["help", "config", "up", "down", "ps", "logs", "sh", "test", "lint", "fmt", "hooks"]],
+    decision = "allow",
+)

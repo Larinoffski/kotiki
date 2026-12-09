@@ -14,6 +14,12 @@ Everything runs in Docker. Nothing is installed on the host: no language runtime
 
 - Run commands via `make <target>` or `docker compose exec app <cmd>`.
 - `make help` lists the available targets.
+- Run all local checks inside the project's existing dev containers. Reuse the
+  current checkout and Compose stack. Do not create duplicate checkouts,
+  worktrees, containers, or verification stacks. Do not create temporary
+  directories or write any files or directories outside the project workspace,
+  including under `/tmp` or `$TMPDIR`. These requirements are mandatory. If a
+  check cannot run within them, report the blocker and stop that check.
 
 ## Project structure
 
@@ -41,6 +47,8 @@ Everything runs in Docker. Nothing is installed on the host: no language runtime
 
 ## Codex
 
+- Never develop on `main`. Use it for read-only investigation and verification. Make code and documentation changes on a task branch based on `stage`.
+- When asked to ship a feature, squash-merge its PR into `stage` after CI passes, then open a release PR from `stage` to `main`. Leave the release PR open for the user to merge.
 - If applicable instructions conflict, identify the conflicting rules and ask the user which to follow before proceeding with the affected work.
 - Use the project skills and checklists in `.agents/skills` and `.agents/references`.
 - Keep private key files out of tool inputs and outputs. Do not perform recursive deletion of root or home, force pushes, hard resets, ignored-file cleanup with `git clean -x` or `-X`, or `docker compose down` with volume deletion.
