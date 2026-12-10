@@ -94,8 +94,54 @@ def test_existing_session_is_idempotent_and_rejects_identity_changes() -> None:
     assert changed.status_code == 409
 
 
+def test_current_session_restores_each_browser_identity() -> None:
+    async def read_sessions() -> None:
+        async with (
+            client_context() as first,
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app),
+                base_url="http://test",
+            ) as second,
+        ):
+            browsers = (
+                (first, {"name": "Mochi", "team": "red"}),
+                (second, {"name": "Luna", "team": "blue"}),
+            )
+            for client, identity in browsers:
+                joined = await client.post("/api/session", json=identity)
+                assert joined.status_code == 201
+
+            for client, identity in browsers:
+                current = await client.get("/api/session")
+                assert current.status_code == 200
+                assert current.json() == identity
+                assert current.headers["cache-control"] == "no-store"
+                assert "set-cookie" not in current.headers
+
+    asyncio.run(read_sessions())
+
+
+@pytest.mark.parametrize(
+    "cookie", [None, "not-a-uuid", "00000000-0000-0000-0000-000000000001"]
+)
+def test_current_session_rejects_missing_or_invalid_cookie(cookie: str | None) -> None:
+    async def request() -> httpx.Response:
+        async with client_context() as client:
+            if cookie is not None:
+                client.cookies.set("kotiki_session", cookie)
+            return await client.get("/api/session")
+
+    response = asyncio.run(request())
+
+    assert response.status_code == 401
+    assert response.headers["cache-control"] == "no-store"
+    assert "set-cookie" not in response.headers
+
+
 def test_expired_cookie_starts_a_new_session() -> None:
-    async def create_and_expire() -> tuple[httpx.Response, httpx.Response]:
+    async def create_and_expire() -> tuple[
+        httpx.Response, httpx.Response, httpx.Response
+    ]:
         async with client_context() as client:
             created = await client.post(
                 "/api/session", json={"name": "Mochi", "team": "red"}
@@ -111,16 +157,18 @@ def test_expired_cookie_starts_a_new_session() -> None:
                         )
                     )
                 )
-            expired = await client.post(
+            expired = await client.get("/api/session")
+            rejoined = await client.post(
                 "/api/session", json={"name": "Mochi", "team": "red"}
             )
-            return created, expired
+            return created, expired, rejoined
 
-    created, expired = asyncio.run(create_and_expire())
+    created, expired, rejoined = asyncio.run(create_and_expire())
 
     assert created.status_code == 201
-    assert expired.status_code == 201
-    assert expired.headers["set-cookie"] != created.headers["set-cookie"]
+    assert expired.status_code == 401
+    assert rejoined.status_code == 201
+    assert rejoined.headers["set-cookie"] != created.headers["set-cookie"]
 
 
 @pytest.mark.parametrize(

@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from hashlib import sha256
 from html import escape
 from pathlib import Path
 from typing import Any, Literal
@@ -31,6 +32,7 @@ SESSION_COOKIE_NAME = "kotiki_session"
 SESSION_TTL_SECONDS = 86_400
 PLAYER_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.:-]{1,32}")
 WEB_DIR = Path(__file__).parent / "web"
+SCRIPT_VERSION = sha256((WEB_DIR / "app.js").read_bytes()).hexdigest()[:16]
 
 
 class SessionInput(BaseModel):
@@ -180,7 +182,11 @@ async def canvas_page() -> HTMLResponse:
         f'<option value="{escape(color.value)}">{escape(color.name.title())}</option>'
         for color in CatColor
     )
-    return HTMLResponse(page.replace("<!-- COLOR_OPTIONS -->", palette))
+    page = page.replace("<!-- COLOR_OPTIONS -->", palette)
+    return HTMLResponse(
+        page.replace("{{ SCRIPT_VERSION }}", SCRIPT_VERSION),
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/assets/{asset_name}")
@@ -195,49 +201,61 @@ async def health_check() -> dict[str, str]:
     return {"status": "ok"}
 
 
+async def find_current_session(request: Request) -> dict[str, str] | None:
+    session_cookie = request.cookies.get(SESSION_COOKIE_NAME)
+    if session_cookie is None:
+        return None
+    try:
+        session_id = UUID(session_cookie)
+    except ValueError:
+        return None
+
+    engine: AsyncEngine = request.app.state.engine
+    async with engine.connect() as connection:
+        result = await connection.execute(
+            select(players.c.name, players.c.team).where(
+                players.c.id == session_id,
+                players.c.session_expires_at > func.now(),
+            )
+        )
+        player = result.mappings().one_or_none()
+    if player is None:
+        return None
+    return {"name": player["name"], "team": player["team"]}
+
+
+@app.get("/api/session", responses={401: {"description": "No valid player session"}})
+async def read_session(request: Request, response: Response) -> dict[str, str]:
+    """Return the name and team associated with the current session cookie."""
+    player = await find_current_session(request)
+    if player is None:
+        raise HTTPException(
+            status_code=401,
+            detail="A valid session is required",
+            headers={"Cache-Control": "no-store"},
+        )
+    response.headers["Cache-Control"] = "no-store"
+    return player
+
+
 @session_router.post("/session")
 async def create_session(
     payload: SessionInput, request: Request, response: Response
 ) -> dict[str, str]:
     """Create or resume a short-lived anonymous player session."""
-    engine: AsyncEngine = request.app.state.engine
-    session_cookie = request.cookies.get(SESSION_COOKIE_NAME)
-    if session_cookie is not None:
-        try:
-            session_id = UUID(session_cookie)
-        except ValueError:
-            session_id = None
-
-        if session_id is not None:
-            async with engine.connect() as connection:
-                existing = (
-                    (
-                        await connection.execute(
-                            select(
-                                players.c.name,
-                                players.c.team,
-                            ).where(
-                                players.c.id == session_id,
-                                players.c.session_expires_at > func.now(),
-                            )
-                        )
-                    )
-                    .mappings()
-                    .one_or_none()
-                )
-
-            if existing is not None:
-                if existing["name"] != payload.name or existing["team"] != payload.team:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="This session is already assigned to another identity",
-                    )
-                response.status_code = 200
-                response.headers["Cache-Control"] = "no-store"
-                return {"name": payload.name, "team": payload.team}
+    existing = await find_current_session(request)
+    if existing is not None:
+        if existing["name"] != payload.name or existing["team"] != payload.team:
+            raise HTTPException(
+                status_code=409,
+                detail="This session is already assigned to another identity",
+            )
+        response.headers["Cache-Control"] = "no-store"
+        return existing
 
     session_id = uuid4()
     expires_at = datetime.now(UTC) + timedelta(seconds=SESSION_TTL_SECONDS)
+    engine: AsyncEngine = request.app.state.engine
     async with engine.begin() as connection:
         await connection.execute(
             insert(players).values(
