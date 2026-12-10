@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID, uuid4, uuid7
 
+import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.routing import APIRoute
@@ -24,8 +25,10 @@ from starlette.middleware.base import RequestResponseEndpoint
 
 from kotiki.config import BoardSettings
 from kotiki.database import database_url_from_environment
+from kotiki.leaderboard import Leaderboard, LeaderboardPeriod, LeaderboardSnapshot
 from kotiki.metering import CatPlacementEvent, metering_subject_id
 from kotiki.metering_sender import MeteringSender
+from kotiki.metering_usage import MeteringUsageClient
 from kotiki.models import cats, outbox, players
 
 SESSION_COOKIE_NAME = "kotiki_session"
@@ -113,6 +116,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.engine = create_async_engine(database_url_from_environment())
     application.state.app_env = os.environ.get("APP_ENV", "dev")
     application.state.board_settings = BoardSettings.from_environment(os.environ)
+    application.state.leaderboard = None
     metering_url = os.environ.get("METERING_URL")
     metering_token = os.environ.get("METERING_TOKEN")
     sender: MeteringSender | None = None
@@ -129,10 +133,15 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 metering_token,
             )
             application.state.metering_sender = sender
+            application.state.leaderboard = Leaderboard(
+                MeteringUsageClient(metering_url, metering_token, client=sender.client)
+            )
             sender_task = asyncio.create_task(
                 sender.run(), name="metering-outbox-sender"
             )
     except BaseException:
+        if sender is not None:
+            await sender.aclose()
         await application.state.engine.dispose()
         raise
     try:
@@ -199,6 +208,32 @@ async def web_asset(asset_name: Literal["app.js", "app.css"]) -> FileResponse:
 async def health_check() -> dict[str, str]:
     """Report that the application process is ready to serve requests."""
     return {"status": "ok"}
+
+
+@app.get(
+    "/api/leaderboard",
+    responses={
+        502: {"description": "Metering usage is unavailable"},
+        503: {"description": "Metering is disabled"},
+    },
+)
+async def read_leaderboard(
+    request: Request, period: LeaderboardPeriod
+) -> LeaderboardSnapshot:
+    """Return cat placements by team for the current UTC hour, day, or week.
+
+    Weeks start on Monday at 00:00 UTC.
+    """
+    leaderboard: Leaderboard | None = getattr(request.app.state, "leaderboard", None)
+    if leaderboard is None:
+        raise HTTPException(status_code=503, detail="Metering is disabled")
+    try:
+        teams = await leaderboard.current(period)
+    except (httpx.HTTPError, ValueError) as error:
+        raise HTTPException(
+            status_code=502, detail="Metering usage is unavailable"
+        ) from error
+    return LeaderboardSnapshot(period=period, teams=teams)
 
 
 async def find_current_session(request: Request) -> dict[str, str] | None:
