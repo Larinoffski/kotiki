@@ -8,6 +8,11 @@ const canvas = document.querySelector("#field");
 const context = canvas.getContext("2d");
 const cellDetails = document.querySelector("#cell-details");
 const colorSelect = document.querySelector("#color");
+const leaderboardStatus = document.querySelector("#leaderboard-status");
+const placementRate = document.querySelector("#cats-per-second");
+const leaderboardPeriods = ["hour", "day", "week"];
+const totalFormat = new Intl.NumberFormat();
+const rateFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
 let boardSize = 0;
 let cellPixels = 1;
@@ -16,6 +21,7 @@ let player = null;
 let selectedCell = null;
 let hoveredCell = null;
 let cooldownTimer = null;
+let previousHourlySample = null;
 
 let placing = false;
 
@@ -113,6 +119,66 @@ async function readField() {
   } finally {
     window.setTimeout(readField, 1000);
   }
+}
+
+function updatePlacementRate(teams, requestedAt) {
+  const hour = Math.floor(Date.now() / 3_600_000);
+  if (teams === null || Math.floor(requestedAt / 3_600_000) !== hour) {
+    previousHourlySample = null;
+    placementRate.textContent = "—";
+    return;
+  }
+
+  const sample = {
+    hour,
+    time: performance.now(),
+    total: teams.red + teams.blue,
+  };
+  const previous = previousHourlySample;
+  previousHourlySample = sample;
+  if (!previous || previous.hour !== sample.hour || sample.total < previous.total) {
+    placementRate.textContent = "—";
+    return;
+  }
+
+  const elapsedSeconds = (sample.time - previous.time) / 1000;
+  placementRate.textContent = elapsedSeconds > 0
+    ? rateFormat.format((sample.total - previous.total) / elapsedSeconds)
+    : "—";
+}
+
+async function readLeaderboardPeriod(period) {
+  const requestedAt = Date.now();
+  let teams;
+  try {
+    const response = await fetch(`/api/leaderboard?period=${period}`, { cache: "no-store" });
+    if (!response.ok) throw new Error("Leaderboard request failed");
+    ({ teams } = await response.json());
+    if (!Number.isInteger(teams?.red) || !Number.isInteger(teams?.blue)) {
+      throw new Error("Invalid leaderboard totals");
+    }
+  } catch {
+    teams = null;
+  }
+
+  for (const team of ["red", "blue"]) {
+    const cell = document.getElementById(`leaderboard-${team}-${period}`);
+    cell.textContent = teams === null ? "—" : totalFormat.format(teams[team]);
+  }
+  if (period === "hour") updatePlacementRate(teams, requestedAt);
+  return teams !== null;
+}
+
+async function readLeaderboard() {
+  const periodsAvailable = await Promise.all(leaderboardPeriods.map(readLeaderboardPeriod));
+  let status = "";
+  if (!periodsAvailable.some(Boolean)) {
+    status = "Leaderboard unavailable. Retrying…";
+  } else if (!periodsAvailable.every(Boolean)) {
+    status = "Some totals are unavailable. Retrying…";
+  }
+  if (leaderboardStatus.textContent !== status) leaderboardStatus.textContent = status;
+  window.setTimeout(readLeaderboard, 5000);
 }
 
 joinForm.addEventListener("submit", async (event) => {
@@ -228,3 +294,4 @@ async function placeCat(cell) {
 
 void restoreSession();
 void readField();
+void readLeaderboard();

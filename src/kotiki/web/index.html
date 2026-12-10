@@ -53,6 +53,38 @@
         </div>
         <p id="placement-hint" class="hint">Choose a color, then click or tap a cell to place a cat. Use the arrow keys to select a cell and Enter to place a cat.</p>
       </section>
+
+      <section class="panel leaderboard-panel" aria-labelledby="leaderboard-title">
+        <h2 id="leaderboard-title">Leaderboard</h2>
+        <div class="leaderboard-table">
+          <table aria-labelledby="leaderboard-title">
+            <thead>
+              <tr>
+                <th scope="col">Team</th>
+                <th scope="col" aria-label="Current UTC hour">Hour</th>
+                <th scope="col" aria-label="Current UTC day">Day</th>
+                <th scope="col" aria-label="Current UTC week">Week</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Red</th>
+                <td id="leaderboard-red-hour">—</td>
+                <td id="leaderboard-red-day">—</td>
+                <td id="leaderboard-red-week">—</td>
+              </tr>
+              <tr>
+                <th scope="row">Blue</th>
+                <td id="leaderboard-blue-hour">—</td>
+                <td id="leaderboard-blue-day">—</td>
+                <td id="leaderboard-blue-week">—</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="leaderboard-rate"><strong id="cats-per-second">—</strong> cats per second</p>
+        <p id="leaderboard-status" class="status" role="status">Loading leaderboard…</p>
+      </section>
     </main>
   </body>
 </html>
