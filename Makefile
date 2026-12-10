@@ -7,6 +7,8 @@ export APP_BUILD_TARGET := $(if $(filter staging production,$(ENV)),prod,dev)
 export APP_USER := $(if $(filter staging production,$(ENV)),10001:10001,$(HOST_UID):$(HOST_GID))
 
 COMPOSE = docker compose -f compose.yaml --env-file "$(ENV_FILE)"
+DEV_COMPOSE = $(if $(filter dev,$(ENV)),-f compose.dev.yaml)
+COMPOSE += $(DEV_COMPOSE)
 METERING_COMPOSE = $(COMPOSE) -f compose.metering.yaml
 
 .DEFAULT_GOAL := help
