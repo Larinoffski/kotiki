@@ -79,6 +79,24 @@ def test_root_static_assets_are_served() -> None:
     assert "image-rendering: pixelated" in stylesheet.text
 
 
+def test_root_serves_a_live_leaderboard_for_both_teams_and_all_periods() -> None:
+    async def request_page_and_script() -> tuple[httpx.Response, httpx.Response]:
+        async with client_context() as client:
+            return await client.get("/"), await client.get("/assets/app.js")
+
+    page, script = asyncio.run(request_page_and_script())
+
+    assert page.status_code == 200
+    assert '<table aria-labelledby="leaderboard-title">' in page.text
+    assert 'id="cats-per-second"' in page.text
+    for period in ("hour", "day", "week"):
+        for team in ("red", "blue"):
+            assert f'id="leaderboard-{team}-{period}"' in page.text
+    assert script.status_code == 200
+    assert "/api/leaderboard?period=" in script.text
+    assert "void readLeaderboard();" in script.text
+
+
 def test_web_page_openapi_documents_existing_game_apis() -> None:
     paths = app.openapi()["paths"]
 
