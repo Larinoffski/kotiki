@@ -8,6 +8,7 @@ const canvas = document.querySelector("#field");
 const context = canvas.getContext("2d");
 const cellDetails = document.querySelector("#cell-details");
 const colorSelect = document.querySelector("#color");
+const liveFieldEnabled = canvas.dataset.broadcast === "enabled" && typeof EventSource !== "undefined";
 
 let boardSize = 0;
 let cellPixels = 1;
@@ -16,6 +17,9 @@ let player = null;
 let selectedCell = null;
 let hoveredCell = null;
 let cooldownTimer = null;
+let fieldPollTimer = null;
+let readingField = false;
+let fieldRefreshRequested = false;
 
 let placing = false;
 
@@ -110,9 +114,45 @@ async function readField() {
     updateDetails(hoveredCell || selectedCell);
   } catch {
     fieldStatus.textContent = "Could not refresh the field. Showing the last successful snapshot; retrying…";
-  } finally {
-    window.setTimeout(readField, 1000);
   }
+}
+
+async function refreshField() {
+  fieldRefreshRequested = true;
+  if (readingField) return;
+  readingField = true;
+  try {
+    do {
+      fieldRefreshRequested = false;
+      await readField();
+    } while (fieldRefreshRequested);
+  } finally {
+    readingField = false;
+  }
+}
+
+function startFieldPolling() {
+  if (fieldPollTimer === null) {
+    fieldPollTimer = window.setInterval(refreshField, 1000);
+  }
+}
+
+function connectFieldStream() {
+  const stream = new EventSource("/api/events/field");
+  stream.onopen = () => {
+    window.clearInterval(fieldPollTimer);
+    fieldPollTimer = null;
+    void refreshField();
+  };
+  stream.onmessage = refreshField;
+  stream.addEventListener("snapshot-required", refreshField);
+  stream.onerror = () => {
+    void refreshField();
+    startFieldPolling();
+    if (stream.readyState === EventSource.CLOSED) {
+      window.setTimeout(connectFieldStream, 1000);
+    }
+  };
 }
 
 joinForm.addEventListener("submit", async (event) => {
@@ -214,10 +254,14 @@ async function placeCat(cell) {
       throw new Error(result.detail || `Placement failed (${response.status})`);
     }
     const placedCat = await response.json();
-    cats = cats.filter((cat) => cat.x !== placedCat.x || cat.y !== placedCat.y);
-    cats.push(placedCat);
-    drawField();
-    updateDetails(selectedCell);
+    if (liveFieldEnabled) {
+      void refreshField();
+    } else {
+      cats = cats.filter((cat) => cat.x !== placedCat.x || cat.y !== placedCat.y);
+      cats.push(placedCat);
+      drawField();
+      updateDetails(selectedCell);
+    }
     joinStatus.textContent = `Cat placed for the ${placedCat.team} team.`;
   } catch (error) {
     joinStatus.textContent = error instanceof Error ? error.message : "Could not place the cat.";
@@ -227,4 +271,6 @@ async function placeCat(cell) {
 }
 
 void restoreSession();
-void readField();
+void refreshField();
+startFieldPolling();
+if (liveFieldEnabled) connectFieldStream();

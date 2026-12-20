@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
 from hashlib import sha256
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import httpx
@@ -29,6 +30,34 @@ async def client_context() -> AsyncIterator[httpx.AsyncClient]:
 async def join(client: httpx.AsyncClient, name: str, team: str) -> None:
     response = await client.post("/api/session", json={"name": name, "team": team})
     assert response.status_code == 201
+
+
+def test_placement_publishes_field_update_after_commit() -> None:
+    async def run() -> None:
+        async with client_context() as client:
+            await join(client, "Mochi", "red")
+            notifications: list[tuple[str, dict[str, int | str]]] = []
+
+            async def publish(topic: str, data: dict[str, int | str]) -> None:
+                async with app.state.engine.connect() as connection:
+                    row = (
+                        await connection.execute(
+                            select(cats.c.color, cats.c.team).where(
+                                cats.c.x == data["x"], cats.c.y == data["y"]
+                            )
+                        )
+                    ).one()
+                    assert tuple(row) == (data["color"], data["team"])
+                notifications.append((topic, data))
+
+            app.state.broadcast = SimpleNamespace(publish=publish)
+            response = await client.post(
+                "/api/cats", json={"x": 16, "y": 27, "color": "#ff595e"}
+            )
+            assert response.status_code == 200
+            assert notifications == [("field", response.json())]
+
+    asyncio.run(run())
 
 
 def test_player_can_place_cat_and_receives_server_team_and_uuid7_event() -> None:

@@ -15,7 +15,7 @@ from uuid import UUID, uuid4, uuid7
 
 import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from sqlalchemy import func, insert, select, update
@@ -23,6 +23,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from starlette.middleware.base import RequestResponseEndpoint
 
+from kotiki.broadcast import SSE_MEDIA_TYPE, BroadcastHub, BroadcastTopic, stream_events
 from kotiki.config import BoardSettings
 from kotiki.database import database_url_from_environment
 from kotiki.leaderboard import Leaderboard, LeaderboardPeriod, LeaderboardSnapshot
@@ -117,34 +118,47 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.app_env = os.environ.get("APP_ENV", "dev")
     application.state.board_settings = BoardSettings.from_environment(os.environ)
     application.state.leaderboard = None
+    application.state.broadcast = None
+    hub_url = os.environ.get("HUB_URL")
+    hub_token = os.environ.get("HUB_PUBLISH_TOKEN")
     metering_url = os.environ.get("METERING_URL")
     metering_token = os.environ.get("METERING_TOKEN")
+    broadcast: BroadcastHub | None = None
     sender: MeteringSender | None = None
     sender_task: asyncio.Task[None] | None = None
     try:
+        if bool(hub_url) != bool(hub_token):
+            raise ValueError(
+                "HUB_URL and HUB_PUBLISH_TOKEN must be configured together"
+            )
         if bool(metering_url) != bool(metering_token):
             raise ValueError(
                 "METERING_URL and METERING_TOKEN must be configured together"
             )
+        if hub_url and hub_token:
+            broadcast = BroadcastHub(hub_url, hub_token)
+            application.state.broadcast = broadcast
         if metering_url and metering_token:
+
+            async def notify_leaderboard() -> None:
+                if broadcast is not None:
+                    leaderboard.invalidate()
+                    await broadcast.publish("leaderboard", {})
+
             sender = MeteringSender(
                 application.state.engine,
                 metering_url,
                 metering_token,
+                on_delivered=notify_leaderboard if broadcast is not None else None,
             )
             application.state.metering_sender = sender
-            application.state.leaderboard = Leaderboard(
+            leaderboard = Leaderboard(
                 MeteringUsageClient(metering_url, metering_token, client=sender.client)
             )
+            application.state.leaderboard = leaderboard
             sender_task = asyncio.create_task(
                 sender.run(), name="metering-outbox-sender"
             )
-    except BaseException:
-        if sender is not None:
-            await sender.aclose()
-        await application.state.engine.dispose()
-        raise
-    try:
         yield
     finally:
         if sender_task is not None:
@@ -157,6 +171,8 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 pass
         if sender is not None:
             await sender.aclose()
+        if broadcast is not None:
+            await broadcast.aclose()
         engine: AsyncEngine = application.state.engine
         await engine.dispose()
 
@@ -184,7 +200,7 @@ async def add_security_headers(
 
 
 @app.get("/", response_class=HTMLResponse)
-async def canvas_page() -> HTMLResponse:
+async def canvas_page(request: Request) -> HTMLResponse:
     """Serve the browser game and its backend-defined color palette."""
     page = (WEB_DIR / "index.html").read_text(encoding="utf-8")
     palette = "\n".join(
@@ -192,9 +208,45 @@ async def canvas_page() -> HTMLResponse:
         for color in CatColor
     )
     page = page.replace("<!-- COLOR_OPTIONS -->", palette)
+    broadcast_enabled = getattr(request.app.state, "broadcast", None) is not None
+    page = page.replace(
+        "{{ BROADCAST_STATUS }}", "enabled" if broadcast_enabled else "disabled"
+    )
     return HTMLResponse(
         page.replace("{{ SCRIPT_VERSION }}", SCRIPT_VERSION),
         headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/api/events/{topic}", response_class=StreamingResponse)
+async def relay_events(topic: BroadcastTopic, request: Request) -> StreamingResponse:
+    """Relay the hub's SSE stream on the game's origin."""
+    broadcast: BroadcastHub | None = getattr(request.app.state, "broadcast", None)
+    if broadcast is None:
+        raise HTTPException(status_code=503, detail="Broadcast is disabled")
+    try:
+        upstream = await broadcast.open_stream(
+            topic, request.headers.get("Last-Event-ID", "")
+        )
+    except httpx.RequestError as error:
+        raise HTTPException(
+            status_code=503, detail="Broadcast is unavailable"
+        ) from error
+
+    media_type = upstream.headers.get("Content-Type", "").split(";", maxsplit=1)[0]
+    if upstream.status_code != 200 or media_type.strip().lower() != SSE_MEDIA_TYPE:
+        retry_after = upstream.headers.get("Retry-After", "1")
+        await upstream.aclose()
+        raise HTTPException(
+            status_code=503,
+            detail="Broadcast is unavailable",
+            headers={"Retry-After": retry_after},
+        )
+
+    return StreamingResponse(
+        stream_events(upstream),
+        media_type=SSE_MEDIA_TYPE,
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
 
 
@@ -405,13 +457,17 @@ async def place_cat(
             .values(last_placed_at=func.clock_timestamp())
         )
 
-    response.headers["Cache-Control"] = "no-store"
-    return {
+    update_data: dict[str, int | str] = {
         "x": payload.x,
         "y": payload.y,
         "color": payload.color.value,
         "team": player["team"],
     }
+    broadcast: BroadcastHub | None = getattr(request.app.state, "broadcast", None)
+    if broadcast is not None:
+        await broadcast.publish("field", update_data)
+    response.headers["Cache-Control"] = "no-store"
+    return update_data
 
 
 @app.get("/api/field", response_model=FieldSnapshot)

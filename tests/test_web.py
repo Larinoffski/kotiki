@@ -6,8 +6,10 @@ import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
+import pytest
 
 from kotiki.main import CatColor, app
 
@@ -20,6 +22,58 @@ async def client_context() -> AsyncIterator[httpx.AsyncClient]:
             base_url="http://test",
         ) as client:
             yield client
+
+
+def test_browser_relays_field_events_and_preserves_resume_cursor() -> None:
+    frame = b"id: field-generation:4\nevent: snapshot-required\ndata: {}\n\n"
+
+    async def run() -> None:
+        async with client_context() as client:
+
+            async def open_stream(topic: str, last_event_id: str) -> httpx.Response:
+                assert topic == "field"
+                assert last_event_id == "field-generation:3"
+                return httpx.Response(
+                    200,
+                    headers={"Content-Type": "text/event-stream"},
+                    stream=httpx.ByteStream(frame),
+                )
+
+            app.state.broadcast = SimpleNamespace(open_stream=open_stream)
+            page = await client.get("/")
+            assert 'data-broadcast="enabled"' in page.text
+
+            response = await client.get(
+                "/api/events/field",
+                headers={"Last-Event-ID": "field-generation:3"},
+            )
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/event-stream")
+            assert response.headers["x-accel-buffering"] == "no"
+            assert response.content == frame
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("mode", ["disabled", "limited", "unreachable"])
+def test_event_relay_returns_retryable_status_when_unavailable(mode: str) -> None:
+    async def run() -> None:
+        async with client_context() as client:
+
+            async def open_stream(_topic: str, _last_event_id: str) -> httpx.Response:
+                if mode == "unreachable":
+                    raise httpx.ConnectError("upstream unavailable")
+                return httpx.Response(503, headers={"Retry-After": "2"})
+
+            app.state.broadcast = (
+                None if mode == "disabled" else SimpleNamespace(open_stream=open_stream)
+            )
+            response = await client.get("/api/events/leaderboard")
+            assert response.status_code == 503
+            if mode == "limited":
+                assert response.headers["retry-after"] == "2"
+
+    asyncio.run(run())
 
 
 def test_root_serves_playable_canvas_and_palette_from_cat_colors() -> None:

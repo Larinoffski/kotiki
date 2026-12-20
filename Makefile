@@ -10,9 +10,10 @@ COMPOSE = docker compose -f compose.yaml --env-file "$(ENV_FILE)"
 DEV_COMPOSE = $(if $(filter dev,$(ENV)),-f compose.dev.yaml)
 COMPOSE += $(DEV_COMPOSE)
 METERING_COMPOSE = $(COMPOSE) -f compose.metering.yaml
+HUB_COMPOSE = $(COMPOSE) -f compose.hub.yaml
 
 .DEFAULT_GOAL := help
-.PHONY: help config config-metering up up-metering down down-metering ps logs sh test lint fmt hooks
+.PHONY: help config config-metering config-hub up up-metering up-hub down down-metering down-hub ps logs sh test lint fmt hooks
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -22,6 +23,9 @@ config: ## Validate Compose for ENV without printing values
 
 config-metering: ## Validate the opt-in metering stack for ENV without printing values
 	$(METERING_COMPOSE) config -q
+
+config-hub: ## Validate the opt-in broadcast stack for ENV without printing values
+	$(HUB_COMPOSE) config -q
 
 up: ## Start services in the background
 	$(COMPOSE) up -d --build app db
@@ -34,6 +38,12 @@ up-metering: ## Start the app, database, and opt-in metering service
 
 down-metering: ## Stop the opt-in metering stack
 	$(METERING_COMPOSE) down
+
+up-hub: ## Start the app, database, and opt-in broadcast hub
+	$(HUB_COMPOSE) up -d --build app db hub
+
+down-hub: ## Stop the opt-in broadcast stack
+	$(HUB_COMPOSE) down
 
 ps: ## List services
 	$(COMPOSE) ps

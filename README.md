@@ -36,6 +36,22 @@ include is pinned to Gohl `v1.0.0`, and `METERING_IMAGE` is pinned to its
 registry digest in `.env.example`. Update the include version and image digest
 together when changing Gohl releases. See [ADR 0022](docs/adr/0022-opt-in-gohl-compose-include.md).
 
+## Optional broadcast hub
+
+Set `HUB_IMAGE` to a digest-pinned Kotiki Hub image and set
+`HUB_PUBLISH_TOKEN` to a publish token of at least 32 characters in the
+selected environment file. Start the services in the Kotiki Compose project:
+
+```sh
+make up-hub
+```
+
+The browser uses a same-origin SSE stream for field updates and refreshes its
+snapshot on reconnect. Without the hub, it refreshes the field once per second.
+Use two browser profiles to check live updates. Disconnect one profile, place a
+cat from the other, then reconnect the first profile and check its field.
+See [ADR 0026](docs/adr/0026-relay-broadcast-events-through-the-game-api.md).
+
 ## Project structure
 
 - `compose.yaml` defines the development and test stack.
