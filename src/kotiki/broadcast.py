@@ -28,8 +28,8 @@ class BroadcastHub:
 
     async def publish(
         self, topic: BroadcastTopic, data: Mapping[str, int | str]
-    ) -> None:
-        """Send an update after the authoritative change has been committed."""
+    ) -> bool:
+        """Report whether the hub accepted an update for a committed change."""
         try:
             async with asyncio.timeout(PUBLISH_TIMEOUT_SECONDS):
                 response = await self._publisher.post(
@@ -37,7 +37,7 @@ class BroadcastHub:
                 )
         except TimeoutError, httpx.RequestError:
             logger.warning("broadcast publish unavailable topic=%s", topic)
-            return
+            return False
 
         if response.status_code != 202:
             logger.warning(
@@ -45,6 +45,8 @@ class BroadcastHub:
                 topic,
                 response.status_code,
             )
+            return False
+        return True
 
     async def open_stream(
         self, topic: BroadcastTopic, last_event_id: str

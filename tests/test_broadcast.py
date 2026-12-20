@@ -36,7 +36,7 @@ def test_hub_uses_publish_token_and_relays_opaque_cursor(monkeypatch) -> None:
 
         hub = BroadcastHub("http://hub", TOKEN)
         try:
-            await hub.publish("field", {"x": 12})
+            assert await hub.publish("field", {"x": 12}) is True
             stream = await hub.open_stream("leaderboard", "generation:4")
             await stream.aclose()
         finally:
@@ -73,7 +73,7 @@ def test_publish_failure_is_logged_without_raising(
 
         hub = BroadcastHub("http://hub", TOKEN)
         try:
-            await hub.publish("field", {})
+            assert await hub.publish("field", {}) is False
         finally:
             await hub.aclose()
 

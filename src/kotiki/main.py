@@ -464,8 +464,8 @@ async def place_cat(
         "team": player["team"],
     }
     broadcast: BroadcastHub | None = getattr(request.app.state, "broadcast", None)
-    if broadcast is not None:
-        await broadcast.publish("field", update_data)
+    if broadcast is not None and await broadcast.publish("field", update_data):
+        response.headers["X-Field-Update-Published"] = "true"
     response.headers["Cache-Control"] = "no-store"
     return update_data
 
