@@ -29,4 +29,17 @@ With the hub enabled, the browser gets field notifications through the game
 API's SSE relay and fetches the authoritative field snapshot. It polls the
 snapshot once per second while the stream is unavailable or disabled.
 
+## Observability
+
+The opt-in `observability` Compose profile provisions Prometheus and Grafana.
+Prometheus scrapes the game at `app:8000/metrics`, the hub at
+`hub:8080/metrics` and Gohl's internal endpoint at
+`metering-app:9090/metrics`. The game counts committed placements and reads
+the current state of pending metering events. Grafana uses the internal
+Prometheus data source and exposes its UI on the host loopback interface.
+
+The dashboards show where work accumulates. The game tracks placements and
+outbox age, the hub tracks subscriber delivery and disconnects, and Gohl
+tracks event ingestion, queue depth and write latency.
+
 Decisions behind this design are recorded in [adr/](adr/).
