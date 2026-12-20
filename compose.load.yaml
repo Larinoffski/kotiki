@@ -1,0 +1,12 @@
+services:
+  load:
+    profiles: [load]
+    image: kotiki-k6:local
+    build:
+      context: ./load
+    environment:
+      APP_ENV: ${APP_ENV:?}
+      HUB_PUBLISH_TOKEN: ${HUB_PUBLISH_TOKEN:?}
+      K6_AUTO_EXTENSION_RESOLUTION: "false"
+      K6_PROMETHEUS_RW_SERVER_URL: http://prometheus:9090/api/v1/write
+      K6_PROMETHEUS_RW_TREND_STATS: "p(50),p(95),p(99)"

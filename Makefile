@@ -5,6 +5,9 @@ export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
 export APP_BUILD_TARGET := $(if $(filter staging production,$(ENV)),prod,dev)
 export APP_USER := $(if $(filter staging production,$(ENV)),10001:10001,$(HOST_UID):$(HOST_GID))
+BOT_PLAYERS ?= 8
+BOT_SECONDS ?= 30
+LOAD_SCENARIO ?= smoke
 
 COMPOSE = docker compose -f compose.yaml --env-file "$(ENV_FILE)"
 DEV_COMPOSE = $(if $(filter dev,$(ENV)),-f compose.dev.yaml)
@@ -13,10 +16,12 @@ METERING_COMPOSE = $(COMPOSE) -f compose.metering.yaml
 HUB_COMPOSE = $(COMPOSE) -f compose.hub.yaml
 TEST_COMPOSE = $(COMPOSE) -f compose.test.yaml
 OBSERVABILITY_COMPOSE = $(METERING_COMPOSE) -f compose.hub.yaml -f compose.observability.yaml --profile observability
+LOAD_COMPOSE = $(OBSERVABILITY_COMPOSE) -f compose.load.yaml --profile load
 
 .DEFAULT_GOAL := help
 .PHONY: help config config-metering config-hub up up-metering up-hub down down-metering down-hub ps logs sh test-db test lint fmt hooks
 .PHONY: config-observability up-observability stop-observability
+.PHONY: bots config-load build-load load
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -32,6 +37,9 @@ config-hub: ## Validate the opt-in broadcast stack for ENV without printing valu
 
 config-observability: ## Validate the observability profile for ENV without printing values
 	$(OBSERVABILITY_COMPOSE) config -q
+
+config-load: ## Validate the local load profile for ENV without printing values
+	$(LOAD_COMPOSE) config -q
 
 up: ## Start services in the background
 	$(COMPOSE) up -d --build app db
@@ -57,6 +65,15 @@ up-observability: ## Start Kotiki, Gohl, the hub, Prometheus and Grafana
 stop-observability: ## Stop Prometheus and Grafana
 	$(OBSERVABILITY_COMPOSE) stop prometheus grafana
 
+bots: ## Play in the running development stack with local bots
+	$(COMPOSE) exec -T app python load/bots.py --players "$(BOT_PLAYERS)" --seconds "$(BOT_SECONDS)"
+
+build-load: ## Build the pinned k6 image with SSE support
+	$(LOAD_COMPOSE) build load
+
+load: ## Run the selected SSE load scenario against the local hub
+	$(LOAD_COMPOSE) run --rm --no-deps -e LOAD_SCENARIO="$(LOAD_SCENARIO)" load run -o experimental-prometheus-rw /load/hub.js
+
 ps: ## List services
 	$(COMPOSE) ps
 
@@ -74,7 +91,7 @@ test: ## Run tests using the isolated test database
 	$(TEST_COMPOSE) run --build --rm --no-deps -e COVERAGE_FILE=/tmp/.coverage -e PYTEST_ADDOPTS='-p no:cacheprovider' app pytest --cov=kotiki --cov-report=term-missing
 
 lint: ## Run linters and static analysis
-	$(COMPOSE) run --build --rm --no-deps -e XDG_CACHE_HOME=/tmp/cache app sh -ec 'ruff check src tests migrations && ruff format --check src tests migrations && mypy src/kotiki && bandit -q -r src/kotiki && pip-audit --strict'
+	$(COMPOSE) run --build --rm --no-deps -e XDG_CACHE_HOME=/tmp/cache app sh -ec 'ruff check src tests migrations load/bots.py && ruff format --check src tests migrations load/bots.py && mypy src/kotiki load/bots.py && bandit -q -r src/kotiki load/bots.py && pip-audit --strict'
 
 fmt: ## Format code
 	$(COMPOSE) run --build --rm --no-deps tooling sh -ec 'ruff format src tests migrations && ruff check --fix src tests migrations'

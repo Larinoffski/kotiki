@@ -65,6 +65,7 @@ jobs:
             'HUB_PUBLISH_TOKEN=ci-placeholder-for-broadcast-only' \
             'GRAFANA_ADMIN_PASSWORD=ci-grafana-only' >> .env.test
           make config-observability ENV=test
+          make config-load ENV=test
           jq -e '.uid and (.panels | length > 0)' monitoring/grafana/dashboards/*.json
 
   pr-title:

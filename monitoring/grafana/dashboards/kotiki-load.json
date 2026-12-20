@@ -1,0 +1,172 @@
+{
+  "title": "Kotiki load",
+  "uid": "kotiki-load",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "tags": [
+    "kotiki"
+  ],
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Hub connections",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "kotiki_hub_connections{job=\"kotiki-hub\"}",
+          "legendFormat": "active"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Admission refusals per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (load_profile) (rate(k6_hub_connections_limited_total[$__rate_interval]))",
+          "legendFormat": "{{load_profile}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Normal-reader delivery latency",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "k6_hub_delivery_seconds_p50{reader=\"normal\"}",
+          "legendFormat": "p50 {{load_profile}}"
+        },
+        {
+          "refId": "B",
+          "expr": "k6_hub_delivery_seconds_p95{reader=\"normal\"}",
+          "legendFormat": "p95 {{load_profile}}"
+        },
+        {
+          "refId": "C",
+          "expr": "k6_hub_delivery_seconds_p99{reader=\"normal\"}",
+          "legendFormat": "p99 {{load_profile}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Overflow disconnects per second",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(kotiki_hub_overflow_disconnects_total{job=\"kotiki-hub\"}[$__rate_interval])",
+          "legendFormat": "overflow"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Snapshots requested after reconnect",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (reader, load_profile) (k6_hub_resync_snapshots_total)",
+          "legendFormat": "{{load_profile}} {{reader}}"
+        }
+      ]
+    }
+  ]
+}
