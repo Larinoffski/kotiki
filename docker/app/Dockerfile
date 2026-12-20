@@ -27,7 +27,7 @@ RUN uv sync --frozen --no-dev
 FROM base AS dev
 ENV PYTHONPATH=/app/src:/app
 RUN uv sync --frozen --all-groups
-COPY load/bots.py ./load/bots.py
+COPY load/__init__.py load/bots.py load/game.py load/reset_field.py ./load/
 COPY tests ./tests
 RUN chmod -R a+rX /app
 WORKDIR /workspace

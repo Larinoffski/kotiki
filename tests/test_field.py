@@ -3,12 +3,15 @@
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import httpx
-from sqlalchemy import delete
+import pytest
+from sqlalchemy import delete, select
 
 from kotiki.main import app
-from kotiki.models import cats
+from kotiki.models import cats, outbox
+from load import reset_field
 
 
 @asynccontextmanager
@@ -124,3 +127,59 @@ def test_snapshot_contains_only_the_latest_occupant_after_replacement() -> None:
     assert response.json()["cats"] == [
         {"x": 7, "y": 9, "color": "#1982c4", "team": "blue"}
     ]
+
+
+def test_reset_field_preserves_session_and_metering_and_notifies_after_commit() -> None:
+    async def run() -> None:
+        async with client_context() as client:
+            session = await client.post(
+                "/api/session", json={"name": "Mochi", "team": "red"}
+            )
+            assert session.status_code == 201
+            placement = await client.post(
+                "/api/cats", json={"x": 2, "y": 3, "color": "#ff595e"}
+            )
+            assert placement.status_code == 200
+            async with app.state.engine.connect() as connection:
+                event_id = await connection.scalar(select(cats.c.event_id))
+                assert event_id is not None
+
+            notifications = []
+
+            async def publish(topic: str, data: dict[str, int | str]) -> bool:
+                assert (await client.get("/api/field")).json()["cats"] == []
+                notifications.append((topic, data))
+                return True
+
+            broadcast = SimpleNamespace(publish=publish)
+            assert await reset_field.clear_and_notify(app.state.engine, broadcast) == 1
+
+            assert notifications == [("field", {})]
+            assert (await client.get("/api/session")).status_code == 200
+            async with app.state.engine.connect() as connection:
+                queued_event_id = await connection.scalar(
+                    select(outbox.c.event_id).where(outbox.c.event_id == event_id)
+                )
+                assert queued_event_id == event_id
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("environment", "database_host"),
+    [
+        ("", "db"),
+        ("test", "db"),
+        ("staging", "db"),
+        ("production", "db"),
+        ("dev", "remote"),
+    ],
+)
+def test_reset_field_rejects_nonlocal_development(
+    monkeypatch: pytest.MonkeyPatch, environment: str, database_host: str
+) -> None:
+    monkeypatch.setenv("APP_ENV", environment)
+    monkeypatch.setenv("DB_HOST", database_host)
+
+    with pytest.raises(SystemExit, match="requires the local development stack"):
+        asyncio.run(reset_field.main())
