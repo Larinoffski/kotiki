@@ -52,6 +52,27 @@ Use two browser profiles to check live updates. Disconnect one profile, place a
 cat from the other, then reconnect the first profile and check its field.
 See [ADR 0026](docs/adr/0026-relay-broadcast-events-through-the-game-api.md).
 
+## Observability
+
+Set the existing metering and hub settings and `GRAFANA_ADMIN_PASSWORD` in
+`.env.dev`. Start the three services and the monitoring profile:
+
+```sh
+make up-observability
+```
+
+Open [Grafana](http://localhost:3000) and sign in as `admin` with the
+configured password. The `Kotiki` folder contains dashboards for the game,
+the hub and Gohl. The game shows committed placements per second, pending
+metering events and the age of the oldest pending event. The hub shows SSE
+connections, delivery latency and drops. Gohl shows ingest rates, queue
+utilization and batch latency.
+
+Prometheus scrapes the services over the Compose network. Use
+`make config-observability` to validate the configuration and
+`make stop-observability` to stop Prometheus and Grafana.
+See [ADR 0028](docs/adr/0028-use-an-opt-in-observability-profile.md).
+
 ## Project structure
 
 - `compose.yaml` defines the development and test stack.

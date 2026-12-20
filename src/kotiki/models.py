@@ -6,6 +6,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     MetaData,
     String,
@@ -64,4 +65,10 @@ outbox = Table(
     ),
     CheckConstraint("status IN ('pending', 'sent', 'failed')", name="ck_outbox_status"),
     CheckConstraint("attempts >= 0", name="ck_outbox_attempts_nonnegative"),
+)
+
+Index(
+    "ix_outbox_pending_occurred_at",
+    outbox.c.occurred_at,
+    postgresql_where=outbox.c.status == "pending",
 )

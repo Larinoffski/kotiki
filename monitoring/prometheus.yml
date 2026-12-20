@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 5s
+  scrape_timeout: 3s
+
+scrape_configs:
+  - job_name: kotiki
+    static_configs:
+      - targets: ["app:8000"]
+
+  - job_name: kotiki-hub
+    static_configs:
+      - targets: ["hub:8080"]
+
+  - job_name: gohl
+    static_configs:
+      - targets: ["metering-app:9090"]

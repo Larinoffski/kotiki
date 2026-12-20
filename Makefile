@@ -12,9 +12,11 @@ COMPOSE += $(DEV_COMPOSE)
 METERING_COMPOSE = $(COMPOSE) -f compose.metering.yaml
 HUB_COMPOSE = $(COMPOSE) -f compose.hub.yaml
 TEST_COMPOSE = $(COMPOSE) -f compose.test.yaml
+OBSERVABILITY_COMPOSE = $(METERING_COMPOSE) -f compose.hub.yaml -f compose.observability.yaml --profile observability
 
 .DEFAULT_GOAL := help
 .PHONY: help config config-metering config-hub up up-metering up-hub down down-metering down-hub ps logs sh test-db test lint fmt hooks
+.PHONY: config-observability up-observability stop-observability
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -27,6 +29,9 @@ config-metering: ## Validate the opt-in metering stack for ENV without printing 
 
 config-hub: ## Validate the opt-in broadcast stack for ENV without printing values
 	$(HUB_COMPOSE) config -q
+
+config-observability: ## Validate the observability profile for ENV without printing values
+	$(OBSERVABILITY_COMPOSE) config -q
 
 up: ## Start services in the background
 	$(COMPOSE) up -d --build app db
@@ -45,6 +50,12 @@ up-hub: ## Start the app, database, and opt-in broadcast hub
 
 down-hub: ## Stop the opt-in broadcast stack
 	$(HUB_COMPOSE) down
+
+up-observability: ## Start Kotiki, Gohl, the hub, Prometheus and Grafana
+	$(OBSERVABILITY_COMPOSE) up -d --build app db metering-app hub prometheus grafana
+
+stop-observability: ## Stop Prometheus and Grafana
+	$(OBSERVABILITY_COMPOSE) stop prometheus grafana
 
 ps: ## List services
 	$(COMPOSE) ps

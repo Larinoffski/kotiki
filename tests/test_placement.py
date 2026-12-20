@@ -14,7 +14,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from kotiki.main import app
-from kotiki.models import cats, players
+from kotiki.models import cats, outbox, players
 
 
 @asynccontextmanager
@@ -30,6 +30,68 @@ async def client_context() -> AsyncIterator[httpx.AsyncClient]:
 async def join(client: httpx.AsyncClient, name: str, team: str) -> None:
     response = await client.post("/api/session", json={"name": name, "team": team})
     assert response.status_code == 201
+
+
+def test_metrics_are_disabled_without_observability(monkeypatch) -> None:
+    async def run() -> None:
+        monkeypatch.delenv("KOTIKI_METRICS_ENABLED", raising=False)
+        async with client_context() as client:
+            assert (await client.get("/metrics")).status_code == 404
+
+    asyncio.run(run())
+
+
+def test_metrics_track_committed_placements_and_pending_metering(monkeypatch) -> None:
+    async def scrape(client: httpx.AsyncClient) -> dict[str, float]:
+        response = await client.get("/metrics")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/plain")
+        return {
+            sample: float(value)
+            for sample, value in (
+                line.split()
+                for line in response.text.splitlines()
+                if line and not line.startswith("#")
+            )
+        }
+
+    async def run() -> None:
+        monkeypatch.setenv("KOTIKI_METRICS_ENABLED", "1")
+        async with client_context() as client:
+            before = await scrape(client)
+            await join(client, "Mochi", "red")
+            placement = {"x": 17, "y": 28, "color": "#ff595e"}
+            assert (await client.post("/api/cats", json=placement)).status_code == 200
+            assert (await client.post("/api/cats", json=placement)).status_code == 429
+
+            async with app.state.engine.begin() as connection:
+                event_id = await connection.scalar(
+                    select(cats.c.event_id).where(cats.c.x == 17, cats.c.y == 28)
+                )
+                await connection.execute(
+                    update(outbox)
+                    .where(outbox.c.event_id == event_id)
+                    .values(
+                        occurred_at=text("clock_timestamp() - interval '30 seconds'")
+                    )
+                )
+
+            after = await scrape(client)
+            assert after['kotiki_cat_placements_total{team="red"}'] == 1
+            assert after['kotiki_cat_placements_total{team="blue"}'] == 0
+            pending = "kotiki_outbox_pending_events"
+            assert after[pending] == before[pending] + 1
+            assert after["kotiki_outbox_oldest_pending_age_seconds"] >= 30
+
+            async with app.state.engine.begin() as connection:
+                await connection.execute(
+                    update(outbox)
+                    .where(outbox.c.event_id == event_id)
+                    .values(status="sent")
+                )
+            assert (await scrape(client))[pending] == before[pending]
+
+    asyncio.run(run())
 
 
 def test_placement_publishes_field_update_after_commit() -> None:

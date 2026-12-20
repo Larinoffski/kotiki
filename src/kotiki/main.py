@@ -20,6 +20,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from starlette.middleware.base import RequestResponseEndpoint
 
@@ -30,6 +31,7 @@ from kotiki.leaderboard import Leaderboard, LeaderboardPeriod, LeaderboardSnapsh
 from kotiki.metering import CatPlacementEvent, metering_subject_id
 from kotiki.metering_sender import MeteringSender
 from kotiki.metering_usage import MeteringUsageClient
+from kotiki.metrics import PROMETHEUS_CONTENT_TYPE, GameMetrics
 from kotiki.models import cats, outbox, players
 
 SESSION_COOKIE_NAME = "kotiki_session"
@@ -119,6 +121,11 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     application.state.board_settings = BoardSettings.from_environment(os.environ)
     application.state.leaderboard = None
     application.state.broadcast = None
+    application.state.game_metrics = (
+        GameMetrics(application.state.engine)
+        if os.environ.get("KOTIKI_METRICS_ENABLED") == "1"
+        else None
+    )
     hub_url = os.environ.get("HUB_URL")
     hub_token = os.environ.get("HUB_PUBLISH_TOKEN")
     metering_url = os.environ.get("METERING_URL")
@@ -260,6 +267,22 @@ async def web_asset(asset_name: Literal["app.js", "app.css"]) -> FileResponse:
 async def health_check() -> dict[str, str]:
     """Report that the application process is ready to serve requests."""
     return {"status": "ok"}
+
+
+@app.get("/metrics", include_in_schema=False)
+async def read_metrics(request: Request) -> Response:
+    """Expose opted-in game metrics for Prometheus."""
+    metrics: GameMetrics | None = getattr(request.app.state, "game_metrics", None)
+    if metrics is None:
+        raise HTTPException(status_code=404, detail="Metrics are disabled")
+    try:
+        async with asyncio.timeout(2):
+            body = await metrics.exposition()
+    except TimeoutError, SQLAlchemyError:
+        raise HTTPException(
+            status_code=503, detail="Game metrics are unavailable"
+        ) from None
+    return Response(body, media_type=PROMETHEUS_CONTENT_TYPE)
 
 
 @app.get(
@@ -456,6 +479,10 @@ async def place_cat(
             .where(players.c.id == player_id)
             .values(last_placed_at=func.clock_timestamp())
         )
+
+    metrics: GameMetrics | None = getattr(request.app.state, "game_metrics", None)
+    if metrics is not None:
+        metrics.record_placement(player["team"])
 
     update_data: dict[str, int | str] = {
         "x": payload.x,

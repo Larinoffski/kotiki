@@ -57,6 +57,15 @@ jobs:
         with:
           persist-credentials: false
       - run: make config-metering ENV=test ENV_FILE=.env.example
+      - name: Validate the observability profile
+        run: |
+          sed '/^HUB_IMAGE=/d; /^HUB_PUBLISH_TOKEN=/d; /^GRAFANA_ADMIN_PASSWORD=/d' \
+            .env.example > .env.test
+          printf '%s\n' 'HUB_IMAGE=kotiki-hub:ci' \
+            'HUB_PUBLISH_TOKEN=ci-placeholder-for-broadcast-only' \
+            'GRAFANA_ADMIN_PASSWORD=ci-grafana-only' >> .env.test
+          make config-observability ENV=test
+          jq -e '.uid and (.panels | length > 0)' monitoring/grafana/dashboards/*.json
 
   pr-title:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
