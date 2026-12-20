@@ -3,6 +3,7 @@
 import asyncio
 import json
 from functools import partial
+from secrets import token_urlsafe
 
 import httpx
 import pytest
@@ -10,7 +11,7 @@ import pytest
 from kotiki.broadcast import BroadcastHub
 from kotiki.main import app
 
-TOKEN = "publish-token-placeholder-for-tests"
+TOKEN = token_urlsafe(32)
 
 
 def test_hub_uses_publish_token_and_relays_opaque_cursor(monkeypatch) -> None:

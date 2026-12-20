@@ -35,7 +35,7 @@ class BroadcastHub:
                 response = await self._publisher.post(
                     "/v1/publish", json={"topic": topic, "data": dict(data)}
                 )
-        except (TimeoutError, httpx.RequestError):
+        except TimeoutError, httpx.RequestError:
             logger.warning("broadcast publish unavailable topic=%s", topic)
             return
 
