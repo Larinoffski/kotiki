@@ -48,7 +48,9 @@ Everything runs in Docker. Nothing is installed on the host: no language runtime
 ## Codex
 
 - Never develop on `main`. Use it for read-only investigation and verification. Make code and documentation changes on a task branch based on `stage`.
-- When asked to ship a feature, squash-merge its PR into `stage` after CI passes, then open a release PR from `stage` to `main`. Leave the release PR open for the user to merge.
+- When asked to ship a feature, merge the feature branch into `stage` locally. Open pull requests only from `stage` to `main`.
+- Open the release PR only after the user confirms that `make test` passed locally on the exact revision to be proposed. The user runs local tests, Make targets, and Docker operations.
+- Before handing the release PR to the user for approval, verify that all CI workflows and checks triggered for its current head commit have passed. If the PR head changes, confirm a fresh local pass and verify CI again before handing it back. Leave the PR open for the user to merge.
 - If applicable instructions conflict, identify the conflicting rules and ask the user which to follow before proceeding with the affected work.
 - Use the project skills and checklists in `.agents/skills` and `.agents/references`.
 - Keep private key files out of tool inputs and outputs. Do not perform recursive deletion of root or home, force pushes, hard resets, ignored-file cleanup with `git clean -x` or `-X`, or `docker compose down` with volume deletion.
