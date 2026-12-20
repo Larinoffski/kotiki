@@ -1,5 +1,8 @@
 #!/bin/sh
 set -eu
 
-make lint
-make test
+git diff --cached --check
+
+## Run these checks manually before committing.
+# make lint
+# make test

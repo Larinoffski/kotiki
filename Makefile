@@ -1,15 +1,22 @@
+ifeq ($(origin ENV), undefined)
+lint test: ENV = test
+endif
+ifeq ($(origin ENV_FILE), undefined)
+lint test: CHECK_BASE_ENV_FILE = $(if $(filter test,$(ENV)),$(wildcard .env.dev))
+endif
+
 ENV ?= dev
 ENV_FILE ?= .env.$(ENV)
-export APP_ENV := $(ENV)
+export APP_ENV = $(ENV)
 export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
-export APP_BUILD_TARGET := $(if $(filter staging production,$(ENV)),prod,dev)
-export APP_USER := $(if $(filter staging production,$(ENV)),10001:10001,$(HOST_UID):$(HOST_GID))
+export APP_BUILD_TARGET = $(if $(filter staging production,$(ENV)),prod,dev)
+export APP_USER = $(if $(filter staging production,$(ENV)),10001:10001,$(HOST_UID):$(HOST_GID))
 BOT_PLAYERS ?= 8
 BOT_SECONDS ?= 30
 LOAD_SCENARIO ?= smoke
 
-COMPOSE = docker compose -f compose.yaml --env-file "$(ENV_FILE)"
+COMPOSE = docker compose -f compose.yaml $(if $(CHECK_BASE_ENV_FILE),--env-file "$(CHECK_BASE_ENV_FILE)") --env-file "$(ENV_FILE)"
 DEV_COMPOSE = $(if $(filter dev,$(ENV)),-f compose.dev.yaml)
 COMPOSE += $(DEV_COMPOSE)
 METERING_COMPOSE = $(COMPOSE) -f compose.metering.yaml

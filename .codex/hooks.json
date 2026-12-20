@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -f \"$(git rev-parse --show-toplevel)/.codex/hooks/pre-commit.jq\"",
+            "statusMessage": "Checking pre-commit confirmation"
+          }
+        ]
+      }
+    ]
+  }
+}

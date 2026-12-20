@@ -12,7 +12,11 @@ releases connect the game to Go services for metering and live updates.
 
 Everything runs in Docker. Nothing is installed on the host: no language runtimes, package managers or build tools.
 
-- Run commands via `make <target>` or `docker compose exec app <cmd>`.
+- The user alone runs all local Make targets, linters, tests, and Docker
+  operations, including builds and container lifecycle commands. Codex provides
+  the exact commands and waits for the user's results when a local check is
+  required.
+- Use `make <target>` or `docker compose exec app <cmd>` for local project tooling.
 - `make help` lists the available targets.
 - Run all local checks inside the project's existing dev containers. Reuse the
   current checkout and Compose stack. Do not create duplicate checkouts,
@@ -48,9 +52,10 @@ Everything runs in Docker. Nothing is installed on the host: no language runtime
 ## Codex
 
 - Never develop on `main`. Use it for read-only investigation and verification. Make code and documentation changes on a task branch based on `stage`.
-- When asked to ship a feature, merge the feature branch into `stage` locally. Open pull requests only from `stage` to `main`.
-- Open the release PR only after the user confirms that `make test` passed locally on the exact revision to be proposed. The user runs local tests, Make targets, and Docker operations.
-- Before handing the release PR to the user for approval, verify that all CI workflows and checks triggered for its current head commit have passed. If the PR head changes, confirm a fresh local pass and verify CI again before handing it back. Leave the PR open for the user to merge.
+- When the task branch changes are ready to commit, proactively tell the user that it is time to run the pre-commit checks. Give the exact commands for `make lint`, `make test`, and the checks for any affected configuration or workflows. Wait for the user to confirm that all checks passed on the working tree before committing it. Treat CI as a separate release requirement.
+- The Codex hook in `.codex/hooks.json` prompts for those checks before a commit. Use `git -c kotiki.codexChecksConfirmed=true commit` only after the user confirms that all required checks passed on the current changes. Keep the hook's standard command list in `.codex/hooks/pre-commit.jq`.
+- Merge the task branch into `stage` locally and push only after its changes have passed those local checks. If a rebase, merge, or subsequent edit changes the checked contents, get a fresh local pass before committing the changed contents, integrating them into `stage`, or pushing them.
+- Open pull requests only from `stage` to `main`, with the same contents that passed local checks. Before handing a release PR to the user for approval, verify that all CI workflows and checks triggered for its current head commit have passed. If the PR head changes, verify CI again before handing it back. Leave the PR open for the user to merge.
 - If applicable instructions conflict, identify the conflicting rules and ask the user which to follow before proceeding with the affected work.
 - Use the project skills and checklists in `.agents/skills` and `.agents/references`.
 - Keep private key files out of tool inputs and outputs. Do not perform recursive deletion of root or home, force pushes, hard resets, ignored-file cleanup with `git clean -x` or `-X`, or `docker compose down` with volume deletion.
@@ -84,7 +89,7 @@ Everything runs in Docker. Nothing is installed on the host: no language runtime
 ## Testing
 
 - Test first: write a failing test, then the code that makes it pass.
-- Run tests via `make test`.
+- The user runs local tests via `make test`.
 - TBD: test layout and tooling once the stack is configured.
 
 ## Security
