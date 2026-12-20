@@ -5,7 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4"
 PENDING_OUTBOX = text("""
-    SELECT count(*), min(occurred_at), statement_timestamp()
+    SELECT count(*),
+           GREATEST(0, EXTRACT(EPOCH FROM statement_timestamp() - min(occurred_at)))
     FROM outbox
     WHERE status = 'pending'
 """)
@@ -26,9 +27,8 @@ class GameMetrics:
         """Return current metrics in the Prometheus text format."""
         async with self._engine.connect() as connection:
             result = await connection.execute(PENDING_OUTBOX)
-            pending, oldest, sampled_at = result.one()
+            pending, age = result.one()
 
-        age = max(0.0, (sampled_at - oldest).total_seconds()) if oldest else 0.0
         lines = [
             "# HELP kotiki_cat_placements_total Committed cat placements by team.",
             "# TYPE kotiki_cat_placements_total counter",
