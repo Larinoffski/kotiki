@@ -18,6 +18,7 @@ let selectedCell = null;
 let hoveredCell = null;
 let cooldownTimer = null;
 let fieldPollTimer = null;
+let fieldRetryTimer = null;
 let readingField = false;
 let fieldRefreshRequested = false;
 
@@ -112,19 +113,26 @@ async function readField() {
     fieldStatus.textContent = "Field is up to date.";
     drawField();
     updateDetails(hoveredCell || selectedCell);
+    return true;
   } catch {
     fieldStatus.textContent = "Could not refresh the field. Showing the last successful snapshot; retrying…";
+    return false;
   }
 }
 
 async function refreshField() {
   fieldRefreshRequested = true;
   if (readingField) return;
+  window.clearTimeout(fieldRetryTimer);
+  fieldRetryTimer = null;
   readingField = true;
   try {
     do {
       fieldRefreshRequested = false;
-      await readField();
+      const updated = await readField();
+      if (!updated && fieldPollTimer === null && !fieldRefreshRequested) {
+        fieldRetryTimer = window.setTimeout(refreshField, 1000);
+      }
     } while (fieldRefreshRequested);
   } finally {
     readingField = false;
@@ -134,6 +142,7 @@ async function refreshField() {
 function startFieldPolling() {
   if (fieldPollTimer === null) {
     fieldPollTimer = window.setInterval(refreshField, 1000);
+    void refreshField();
   }
 }
 
@@ -142,12 +151,10 @@ function connectFieldStream() {
   stream.onopen = () => {
     window.clearInterval(fieldPollTimer);
     fieldPollTimer = null;
-    void refreshField();
   };
   stream.onmessage = refreshField;
   stream.addEventListener("snapshot-required", refreshField);
   stream.onerror = () => {
-    void refreshField();
     startFieldPolling();
     if (stream.readyState === EventSource.CLOSED) {
       window.setTimeout(connectFieldStream, 1000);
@@ -255,7 +262,9 @@ async function placeCat(cell) {
     }
     const placedCat = await response.json();
     if (liveFieldEnabled) {
-      void refreshField();
+      if (response.headers.get("X-Field-Update-Published") !== "true") {
+        void refreshField();
+      }
     } else {
       cats = cats.filter((cat) => cat.x !== placedCat.x || cat.y !== placedCat.y);
       cats.push(placedCat);
@@ -271,6 +280,8 @@ async function placeCat(cell) {
 }
 
 void restoreSession();
-void refreshField();
-startFieldPolling();
-if (liveFieldEnabled) connectFieldStream();
+if (liveFieldEnabled) {
+  connectFieldStream();
+} else {
+  startFieldPolling();
+}

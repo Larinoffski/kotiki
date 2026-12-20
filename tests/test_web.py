@@ -133,6 +133,30 @@ def test_root_static_assets_are_served() -> None:
     assert "image-rendering: pixelated" in stylesheet.text
 
 
+def test_field_startup_waits_for_the_first_sse_snapshot() -> None:
+    script = (Path(__file__).parents[1] / "src/kotiki/web/app.js").read_text()
+    startup = script.rsplit("void restoreSession();", 1)[1]
+    assert re.search(
+        r"\A\s*if \(liveFieldEnabled\) \{\s*connectFieldStream\(\);", startup
+    )
+    assert re.search(r"else \{\s*startFieldPolling\(\);", startup)
+
+    stream = script.split("function connectFieldStream()", 1)[1].split(
+        'joinForm.addEventListener("submit"', 1
+    )[0]
+    opening = stream.split("stream.onopen =", 1)[1].split("stream.onmessage", 1)[0]
+    assert "refreshField" not in opening
+    assert 'stream.addEventListener("snapshot-required", refreshField);' in stream
+    assert "startFieldPolling();" in stream.split("stream.onerror", 1)[1]
+
+
+def test_sending_browser_waits_for_an_accepted_field_update() -> None:
+    script = (Path(__file__).parents[1] / "src/kotiki/web/app.js").read_text()
+    placement = script.split("const placedCat = await response.json();", 1)[1]
+    placement = placement.split("joinStatus.textContent", 1)[0]
+    assert 'response.headers.get("X-Field-Update-Published") !== "true"' in placement
+
+
 def test_web_page_openapi_documents_existing_game_apis() -> None:
     paths = app.openapi()["paths"]
 

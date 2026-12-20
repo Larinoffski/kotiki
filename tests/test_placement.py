@@ -38,7 +38,7 @@ def test_placement_publishes_field_update_after_commit() -> None:
             await join(client, "Mochi", "red")
             notifications: list[tuple[str, dict[str, int | str]]] = []
 
-            async def publish(topic: str, data: dict[str, int | str]) -> None:
+            async def publish(topic: str, data: dict[str, int | str]) -> bool:
                 async with app.state.engine.connect() as connection:
                     row = (
                         await connection.execute(
@@ -49,6 +49,7 @@ def test_placement_publishes_field_update_after_commit() -> None:
                     ).one()
                     assert tuple(row) == (data["color"], data["team"])
                 notifications.append((topic, data))
+                return True
 
             app.state.broadcast = SimpleNamespace(publish=publish)
             response = await client.post(
@@ -56,6 +57,7 @@ def test_placement_publishes_field_update_after_commit() -> None:
             )
             assert response.status_code == 200
             assert notifications == [("field", response.json())]
+            assert response.headers["X-Field-Update-Published"] == "true"
 
     asyncio.run(run())
 
