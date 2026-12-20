@@ -73,6 +73,13 @@ Prometheus scrapes the services over the Compose network. Use
 `make stop-observability` to stop Prometheus and Grafana.
 See [ADR 0028](docs/adr/0028-use-an-opt-in-observability-profile.md).
 
+## Local load runs
+
+Use `make bots` to generate real game traffic. Use `make build-load` and
+`make load` to exercise the local hub with k6. The
+[performance runbook](docs/performance.md) describes the scenarios, the
+Grafana panels and how to record comparable results.
+
 ## Project structure
 
 - `compose.yaml` defines the development and test stack.

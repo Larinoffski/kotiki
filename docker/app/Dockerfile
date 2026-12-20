@@ -25,7 +25,9 @@ COPY migrations ./migrations
 RUN uv sync --frozen --no-dev
 
 FROM base AS dev
+ENV PYTHONPATH=/app/src:/app
 RUN uv sync --frozen --all-groups
+COPY load/bots.py ./load/bots.py
 COPY tests ./tests
 RUN chmod -R a+rX /app
 WORKDIR /workspace
