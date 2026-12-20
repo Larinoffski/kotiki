@@ -11,9 +11,10 @@ DEV_COMPOSE = $(if $(filter dev,$(ENV)),-f compose.dev.yaml)
 COMPOSE += $(DEV_COMPOSE)
 METERING_COMPOSE = $(COMPOSE) -f compose.metering.yaml
 HUB_COMPOSE = $(COMPOSE) -f compose.hub.yaml
+TEST_COMPOSE = $(COMPOSE) -f compose.test.yaml
 
 .DEFAULT_GOAL := help
-.PHONY: help config config-metering config-hub up up-metering up-hub down down-metering down-hub ps logs sh test lint fmt hooks
+.PHONY: help config config-metering config-hub up up-metering up-hub down down-metering down-hub ps logs sh test-db test lint fmt hooks
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -54,8 +55,12 @@ logs: ## Follow service logs
 sh: ## Open a shell in the app container
 	$(COMPOSE) exec app sh
 
-test: ## Run tests
-	$(COMPOSE) run --build --rm -e COVERAGE_FILE=/tmp/.coverage -e PYTEST_ADDOPTS='-p no:cacheprovider' app pytest --cov=kotiki --cov-report=term-missing
+test-db: ## Prepare the isolated test database on the local PostgreSQL server
+	$(COMPOSE) up -d --wait db
+	$(TEST_COMPOSE) run --build --rm --no-deps app python tests/prepare_database.py
+
+test: ## Run tests using the isolated test database
+	$(TEST_COMPOSE) run --build --rm --no-deps -e COVERAGE_FILE=/tmp/.coverage -e PYTEST_ADDOPTS='-p no:cacheprovider' app pytest --cov=kotiki --cov-report=term-missing
 
 lint: ## Run linters and static analysis
 	$(COMPOSE) run --build --rm --no-deps -e XDG_CACHE_HOME=/tmp/cache app sh -ec 'ruff check src tests migrations && ruff format --check src tests migrations && mypy src/kotiki && bandit -q -r src/kotiki && pip-audit --strict'
