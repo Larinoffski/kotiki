@@ -7,7 +7,7 @@ different path.
 | Environment | Default file | Values |
 | --- | --- | --- |
 | Development | `.env.dev` | Copy the template and fill in development values. |
-| Tests | `.env.test` | Test settings and fake credentials if needed. |
+| Tests | `.env.test` | Dedicated database, role and password for `pytest`. |
 | Staging | `.env.staging` | Staging settings. Inject credentials at deployment. |
 | Production | `.env.production` | Production settings. Inject credentials at deployment. |
 
@@ -20,5 +20,21 @@ precedence during Compose interpolation. Keep secret values blank in templates.
 The Compose CI job validates the shared definition using
 `make config ENV=test ENV_FILE=.env.example` (and the other environment
 selectors) with a dummy `POSTGRES_PASSWORD`. The `lint` and `test` jobs use the
-same fixture. Stop the running stack before switching environments on the same
-host.
+same application fixture. The test job also writes an isolated test connection
+to `.env.test` and prepares the test database on its fresh PostgreSQL server.
+
+## Test database isolation
+
+`make test-db` uses the local Compose PostgreSQL server and creates a database
+owned by the dedicated test role. The role has no elevated privileges or role
+memberships. This command replaces the application database's default
+`PUBLIC` connect grant with explicit access for the application role. Other
+roles that already have explicit grants retain them.
+
+`make test` loads `.env.test` into the test process via `compose.test.yaml`.
+Its Compose settings use the existing development stack by default. The
+original app connection identifies the database that the test role must be
+unable to connect to. Use different values for all three `TEST_POSTGRES_*`
+settings. Pytest verifies the effective role and database access, applies
+migrations to the test database and disables the real metering and broadcast
+clients before running tests.

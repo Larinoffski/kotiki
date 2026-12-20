@@ -61,17 +61,21 @@ See [ADR 0026](docs/adr/0026-relay-broadcast-events-through-the-game-api.md).
 ## Development
 
 The `dev` environment mounts the current source and tests into the existing
-`app` container. Uvicorn reloads Python and JavaScript changes. After making a
-change, run a focused test in the existing container, for example:
+`app` container. Uvicorn reloads Python and JavaScript changes.
+
+Set the dedicated test connection in `.env.test`. For example, use
+`kotiki_test` for both `TEST_POSTGRES_DB` and `TEST_POSTGRES_USER`, and set a
+distinct `TEST_POSTGRES_PASSWORD`. Prepare the test database once from the
+project's development stack, then run the suite:
 
 ```sh
-docker exec kotiki-app-1 pytest -p no:cacheprovider -q /app/tests/test_web.py
+make test-db
+make test
 ```
 
-This runs against the configured development database. Some test modules clear
-database tables, so choose a focused test that does not alter data when the
-development board must be preserved. `make test` runs the full suite in a
-separate container and should be reserved for an isolated test database.
+`pytest` checks the connected database and role before running migrations or
+collecting tests. The same rules apply to direct invocations in any container.
+See [environment setup](envs/README.md) for the database privileges and CI setup.
 
 ## Contributing
 
