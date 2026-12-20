@@ -9,6 +9,7 @@ will later generate traffic for the Go metering service and a broadcast hub.
 ## Components
 
 - FastAPI serves the browser page and the game API.
+- Pydantic validates API inputs and metering events and defines API response schemas.
 - PostgreSQL stores players and the latest placement in each cell.
 - The browser draws the board on an HTML canvas.
 
