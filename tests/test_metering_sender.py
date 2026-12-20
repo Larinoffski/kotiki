@@ -100,6 +100,33 @@ def test_sender_does_not_resend_sent_or_failed_rows() -> None:
     asyncio.run(run())
 
 
+def test_sender_notifies_only_after_accepted_batch_is_committed() -> None:
+    async def run() -> None:
+        async with app.router.lifespan_context(app):
+            engine = app.state.engine
+            await seed_events(engine, 1)
+            statuses: list[object] = []
+
+            async def on_delivered() -> None:
+                rows = await read_events(engine)
+                statuses.append(rows[0]["status"])
+
+            transport = httpx.MockTransport(lambda request: httpx.Response(200))
+            async with httpx.AsyncClient(transport=transport) as client:
+                sender = MeteringSender(
+                    engine,
+                    "http://metering",
+                    "secret",
+                    client=client,
+                    on_delivered=on_delivered,
+                )
+                await sender.deliver_pending_once()
+
+            assert statuses == ["sent"]
+
+    asyncio.run(run())
+
+
 def test_lifespan_allows_disabled_sender_and_rejects_partial_configuration(
     monkeypatch,
 ) -> None:

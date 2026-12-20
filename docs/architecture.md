@@ -4,7 +4,7 @@
 
 Kotiki is a shared browser game. The first release lets players join a team,
 place cats on a common board, and see changes from other browsers. The game
-will later generate traffic for the Go metering service and a broadcast hub.
+can send traffic to the Go metering service and broadcast hub.
 
 ## Components
 
@@ -16,12 +16,17 @@ will later generate traffic for the Go metering service and a broadcast hub.
 ## Data flow
 
 A player joins a team and submits a placement to the API. The application
-validates the move and stores it in PostgreSQL. Browsers poll the field snapshot
-once per second. The first round uses a board of 64 × 64 cells with one logical
-pixel per cell. Both dimensions are set at startup and fixed for the round.
+validates the move and stores it in PostgreSQL. The first round uses a board of
+64 × 64 cells with one logical pixel per cell. Both dimensions are set at
+startup and fixed for the round.
 
-A later release will record placements in an outbox and send them to metering.
-The broadcast hub will deliver updates over a live stream. The game API remains
-responsible for field snapshots.
+The same transaction records a placement in the metering outbox. Once the
+transaction commits, the app can notify the broadcast hub on the `field`
+topic. Once Gohl accepts an outbox batch, the sender invalidates the local
+leaderboard cache and notifies the hub on the `leaderboard` topic.
+
+With the hub enabled, the browser gets field notifications through the game
+API's SSE relay and fetches the authoritative field snapshot. It polls the
+snapshot once per second while the stream is unavailable or disabled.
 
 Decisions behind this design are recorded in [adr/](adr/).

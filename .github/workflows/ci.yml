@@ -41,6 +41,14 @@ jobs:
         with:
           persist-credentials: false
       - run: make config ENV=${{ matrix.env }} ENV_FILE=.env.example
+      - name: Validate the opt-in broadcast stack
+        env:
+          ENV: ${{ matrix.env }}
+        run: |
+          sed '/^HUB_IMAGE=/d; /^HUB_PUBLISH_TOKEN=/d' .env.example > ".env.$ENV"
+          printf '%s\n' 'HUB_IMAGE=kotiki-hub:ci' \
+            'HUB_PUBLISH_TOKEN=ci-placeholder-for-broadcast-only' >> ".env.$ENV"
+          make config-hub
 
   compose-metering:
     runs-on: ubuntu-latest

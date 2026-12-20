@@ -35,6 +35,12 @@ class Leaderboard:
         self._usage = usage
         self._locks: defaultdict[LeaderboardPeriod, Lock] = defaultdict(Lock)
         self._cache: dict[LeaderboardPeriod, tuple[datetime, float, TeamTotals]] = {}
+        self._cache_generation = 0
+
+    def invalidate(self) -> None:
+        """Discard cached totals after Gohl accepts a placement batch."""
+        self._cache_generation += 1
+        self._cache.clear()
 
     async def current(self, period: LeaderboardPeriod) -> TeamTotals:
         """Return both teams' totals using the same Gohl interval."""
@@ -46,6 +52,7 @@ class Leaderboard:
                 if cached_start == start and monotonic() < expires_at:
                     return totals
 
+            generation = self._cache_generation
             totals = TeamTotals(
                 red=await self._usage.total_quantity(
                     tenant_id="red", from_=start, to=end, granularity=granularity
@@ -54,7 +61,8 @@ class Leaderboard:
                     tenant_id="blue", from_=start, to=end, granularity=granularity
                 ),
             )
-            self._cache[period] = (start, monotonic() + CACHE_TTL_SECONDS, totals)
+            if generation == self._cache_generation:
+                self._cache[period] = (start, monotonic() + CACHE_TTL_SECONDS, totals)
             return totals
 
 

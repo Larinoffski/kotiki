@@ -33,6 +33,7 @@ class MeteringSender:
         client: httpx.AsyncClient | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         jitter: Callable[[], float] = random.random,
+        on_delivered: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self.engine = engine
         self.base_url = base_url.rstrip("/")
@@ -41,6 +42,7 @@ class MeteringSender:
         self._owns_client = client is None
         self.sleep = sleep
         self.jitter = jitter
+        self._on_delivered = on_delivered
         self._stopped = False
 
     async def deliver_pending_once(self) -> None:
@@ -83,6 +85,8 @@ class MeteringSender:
             else:
                 if response.status_code == 200:
                     await self._set_status(event_ids, "sent")
+                    if self._on_delivered is not None:
+                        await self._on_delivered()
                     return
                 if response.status_code == 400:
                     await self._set_status(event_ids, "failed")
