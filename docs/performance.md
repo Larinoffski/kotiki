@@ -3,6 +3,22 @@
 The scenarios use the services in the development Compose project. Run them
 one at a time to keep the results attributable to a single scenario.
 
+See [Server-Sent Events notes](sse-notes.md) for a description of the stream
+and examples of SSE support in other frameworks.
+
+## What each command measures
+
+`make bots` generates real gameplay traffic across the stack. Each successful
+placement goes through the game API, writes a cell and a metering outbox event
+to PostgreSQL, and publishes a field update through the hub when it is connected.
+The metering sender delivers the committed outbox event to Gohl. Use this run to
+observe how the application behaves while players are actively placing cats.
+
+`make load` targets the hub directly. k6 publishes synthetic leaderboard events
+while holding SSE connections open. Use this run to measure connection capacity,
+event delivery latency, and the effect of a slow subscriber. The synthetic
+events leave both the field and the metering totals as they were.
+
 ## Start the stack
 
 ```sh
@@ -26,6 +42,10 @@ game API. Each player sends at most one move per second and respects
 Watch the game placement rate and pending outbox in **Kotiki game**, written
 events in **Gohl metering**, and publication and delivery in **Kotiki Hub**.
 Leave the browser open to see the actual board updates.
+
+After the bots stop, run `make reset-field` to clear the entire development
+field, including cells placed by hand. Existing sessions and metering records
+are preserved. When the hub is connected, open tabs refresh after the reset.
 
 ## Hub capacity and slow readers
 
@@ -60,6 +80,57 @@ Read the overflow count as the change in
 the count of `hub_connections_accepted` in the k6 summary to get the fraction
 of accepted connections closed for overflow. HTTP 503 counts are admission
 refusals. If the overflow counter stays flat, record zero observed overflows.
+
+## Combined player and viewer load
+
+The bot count controls write traffic. During a bot run, watch committed moves
+per second, game API response times, and the number of pending metering events.
+The k6 profile sets the subscriber count independently. The `smoke` profile
+starts four readers even if there are no bots. Each synthetic message carries a
+run ID and a send timestamp so k6 can identify messages from the current run
+and measure delivery latency using generated traffic alone.
+
+Use `make load-game` on the running development stack with the hub enabled.
+Start with a short smoke run, then increase each role independently:
+
+```sh
+make load-game BOT_PLAYERS=2 VIEWERS=4 BOT_SECONDS=10
+make load-game BOT_PLAYERS=20 VIEWERS=200 BOT_SECONDS=15
+```
+
+The runner opens the viewer connections to `/api/events/field` and reads an
+initial `/api/field` snapshot before starting the same bots used by `make bots`.
+Real placements trigger hub broadcasts. Viewers request snapshots in response
+and coalesce events received during an in-flight refresh, as the browser does.
+The console reports committed placements, cooldowns, delivered field events,
+refresh counts, and p50, p95, and p99 snapshot request latency. The initial
+snapshots are excluded from the refresh timings. Use **Kotiki game**,
+**Kotiki Hub**, and **Gohl metering** to observe the same run.
+
+The run fails if any requested viewer fails to connect or loses its stream,
+or if a viewer records no field updates or completed refreshes. Reduce the
+viewer count and repeat if the stack refuses the requested concurrency. Running
+`make bots` and `make load` together exercises two concurrent workloads. The
+k6 readers still receive synthetic `leaderboard` messages on their own topic.
+
+### Watch a combined run in Grafana
+
+Open [Grafana](http://localhost:3000) on the default local port, go to
+**Dashboards → Kotiki**, and choose **Last 5 minutes** in the time picker.
+Keep the dashboards open while running `make load-game`.
+
+| Dashboard | Panels to watch |
+| --- | --- |
+| **Kotiki game** | **Committed placements per second** shows bot write throughput. **Pending outbox events** shows whether placements are accumulating before delivery to Gohl. |
+| **Kotiki Hub** | **Active SSE connections** shows connected viewers. **Event throughput** shows accepted publications and subscriber deliveries. **Dropped events and overflow disconnects** shows delivery pressure. |
+| **Gohl metering** | **Ingest throughput** shows received and written events. **Ingest queue** shows whether metering work is accumulating. |
+
+With `VIEWERS=4`, expect about four extra active connections during the run.
+Browser tabs already watching the field contribute to the same count.
+Prometheus scrapes every five seconds, so a short run produces only a few
+samples. For p50, p95, and p99 latency of `/api/field`, use the `make load-game`
+terminal summary. The **Kotiki load** dashboard is used for the separate k6
+scenario run with `make load`.
 
 ## Results
 
