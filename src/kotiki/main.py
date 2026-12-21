@@ -3,7 +3,7 @@
 import asyncio
 import os
 import re
-from collections.abc import AsyncIterator, Callable, Coroutine
+from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -27,12 +27,13 @@ from starlette.middleware.base import RequestResponseEndpoint
 from kotiki.broadcast import SSE_MEDIA_TYPE, BroadcastHub, BroadcastTopic, stream_events
 from kotiki.config import BoardSettings
 from kotiki.database import database_url_from_environment
+from kotiki.kafka_sender import create_kafka_producer, kafka_publisher
 from kotiki.leaderboard import Leaderboard, LeaderboardPeriod, LeaderboardSnapshot
 from kotiki.metering import CatPlacementEvent, metering_subject_id
 from kotiki.metering_sender import MeteringSender
 from kotiki.metering_usage import MeteringUsageClient
 from kotiki.metrics import PROMETHEUS_CONTENT_TYPE, GameMetrics
-from kotiki.models import cats, outbox, players
+from kotiki.models import cats, kafka_outbox, outbox, players
 
 SESSION_COOKIE_NAME = "kotiki_session"
 SESSION_TTL_SECONDS = 86_400
@@ -114,8 +115,15 @@ class JsonRequestRoute(APIRoute):
 
 
 @asynccontextmanager
-async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
     """Create and dispose the shared database engine with the app process."""
+    event_transport = os.environ.get("KOTIKI_EVENT_TRANSPORT", "http")
+    if event_transport not in {"http", "kafka"}:
+        raise ValueError("KOTIKI_EVENT_TRANSPORT must be http or kafka")
+    kafka_bootstrap_servers = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "")
+    if event_transport == "kafka" and not kafka_bootstrap_servers:
+        raise ValueError("KAFKA_BOOTSTRAP_SERVERS is required in Kafka mode")
+    application.state.event_transport = event_transport
     application.state.engine = create_async_engine(database_url_from_environment())
     application.state.app_env = os.environ.get("APP_ENV", "dev")
     application.state.board_settings = BoardSettings.from_environment(os.environ)
@@ -163,10 +171,17 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
                 MeteringUsageClient(metering_url, metering_token, client=sender.client)
             )
             application.state.leaderboard = leaderboard
-            sender_task = asyncio.create_task(
-                sender.run(), name="metering-outbox-sender"
-            )
-        yield
+            if event_transport == "http":
+                sender_task = asyncio.create_task(
+                    sender.run(), name="metering-outbox-sender"
+                )
+        if event_transport == "kafka":
+            async with kafka_publisher(
+                application.state.engine, kafka_bootstrap_servers, create_kafka_producer
+            ):
+                yield
+        else:
+            yield
     finally:
         if sender_task is not None:
             sender_task.cancel()
@@ -407,6 +422,7 @@ async def place_cat(
     if player_id is None:
         raise HTTPException(status_code=401, detail="A valid session is required")
 
+    kafka_enabled = request.app.state.event_transport == "kafka"
     engine: AsyncEngine = request.app.state.engine
     async with engine.begin() as connection:
         player = (
@@ -452,6 +468,12 @@ async def place_cat(
             quantity=1,
             occurred_at=database_now,
         )
+        update_data: dict[str, int | str] = {
+            "x": payload.x,
+            "y": payload.y,
+            "color": payload.color.value,
+            "team": player["team"],
+        }
         placement = pg_insert(cats).values(
             x=payload.x,
             y=payload.y,
@@ -473,7 +495,19 @@ async def place_cat(
                 },
             )
         )
-        await connection.execute(insert(outbox).values(**metering_event.model_dump()))
+        if kafka_enabled:
+            await connection.execute(
+                insert(kafka_outbox).values(
+                    event_id=event_id,
+                    topic="cat.placed",
+                    partition_key=player["team"],
+                    payload=metering_event.model_dump(mode="json") | update_data,
+                )
+            )
+        else:
+            await connection.execute(
+                insert(outbox).values(**metering_event.model_dump())
+            )
         await connection.execute(
             update(players)
             .where(players.c.id == player_id)
@@ -484,14 +518,12 @@ async def place_cat(
     if metrics is not None:
         metrics.record_placement(player["team"])
 
-    update_data: dict[str, int | str] = {
-        "x": payload.x,
-        "y": payload.y,
-        "color": payload.color.value,
-        "team": player["team"],
-    }
     broadcast: BroadcastHub | None = getattr(request.app.state, "broadcast", None)
-    if broadcast is not None and await broadcast.publish("field", update_data):
+    if (
+        not kafka_enabled
+        and broadcast is not None
+        and await broadcast.publish("field", update_data)
+    ):
         response.headers["X-Field-Update-Published"] = "true"
     response.headers["Cache-Control"] = "no-store"
     return update_data

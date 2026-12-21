@@ -13,6 +13,8 @@ services:
         "/app/src",
         "--reload-include",
         "*.js",
+        "--timeout-graceful-shutdown",
+        "5",
       ]
     volumes:
       - ./src:/app/src:ro

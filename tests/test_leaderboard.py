@@ -1,7 +1,7 @@
 """Current UTC leaderboard API contract tests."""
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta, tzinfo
 
@@ -24,7 +24,7 @@ class FixedDatetime(datetime):
 async def leaderboard_client(
     monkeypatch: pytest.MonkeyPatch,
     handle_usage: Callable[[httpx.Request], httpx.Response],
-) -> AsyncIterator[httpx.AsyncClient]:
+) -> AsyncGenerator[httpx.AsyncClient]:
     monkeypatch.setattr(leaderboard, "datetime", FixedDatetime)
     async with (
         httpx.AsyncClient(transport=httpx.MockTransport(handle_usage)) as gohl,

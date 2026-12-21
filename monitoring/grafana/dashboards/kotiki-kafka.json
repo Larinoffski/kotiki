@@ -1,0 +1,42 @@
+{
+  "title": "Kotiki Kafka",
+  "uid": "kotiki-kafka",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "tags": ["kotiki"],
+  "time": {"from": "now-15m", "to": "now"},
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "Consumer group lag",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (consumergroup) (kafka_consumergroup_lag{job=\"kotiki-kafka\",topic=\"cat.placed\"} >= 0)",
+          "legendFormat": "{{consumergroup}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Lag by partition",
+      "type": "timeseries",
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "kafka_consumergroup_lag{job=\"kotiki-kafka\",topic=\"cat.placed\"} >= 0",
+          "legendFormat": "{{consumergroup}} partition {{partition}}"
+        }
+      ]
+    }
+  ]
+}
