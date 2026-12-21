@@ -20,6 +20,9 @@ BOT_PLAYERS ?= 8
 BOT_SECONDS ?= 30
 VIEWERS ?= 8
 LOAD_SCENARIO ?= smoke
+METERING_BRIDGE_REPLICAS ?= 1
+GAME_LOAD_ARGS = --players "$(BOT_PLAYERS)" --viewers "$(VIEWERS)" --seconds "$(BOT_SECONDS)"
+PROMETHEUS_RANGE = $(if $(PROMETHEUS_MINUTES),--minutes "$(PROMETHEUS_MINUTES)")
 
 COMPOSE = docker compose -f compose.yaml $(if $(CHECK_BASE_ENV_FILE),--env-file "$(CHECK_BASE_ENV_FILE)") --env-file "$(ENV_FILE)"
 DEV_COMPOSE = $(if $(filter dev,$(ENV)),-f compose.dev.yaml)
@@ -31,14 +34,20 @@ TEST_COMPOSE = $(COMPOSE) $(TEST_SOURCE_COMPOSE) -f compose.test.yaml
 TEST_BUILD = --build
 STACK_COMPOSE = $(METERING_COMPOSE) -f compose.hub.yaml
 STACK_SERVICES = app db metering-app hub
+KAFKA_COMPOSE = $(METERING_COMPOSE) -f compose.kafka.yaml --profile kafka
+KAFKA_SERVICES = $(STACK_SERVICES) kafka metering-bridge
 OBSERVABILITY_COMPOSE = $(STACK_COMPOSE) -f compose.observability.yaml --profile observability
+KAFKA_OBSERVABILITY_COMPOSE = $(KAFKA_COMPOSE) -f compose.observability.yaml -f compose.kafka.observability.yaml --profile observability
 LOAD_COMPOSE = $(OBSERVABILITY_COMPOSE) -f compose.load.yaml --profile load
+PROMETHEUS_QUERY = $(COMPOSE) exec -T app python - $(PROMETHEUS_RANGE)
 
 .DEFAULT_GOAL := help
 .PHONY: help config config-metering config-hub up up-metering up-hub down down-metering down-hub ps logs sh test-db test lint fmt hooks
-.PHONY: config-stack up-stack
+.PHONY: config-stack up-stack config-kafka config-kafka-observability up-kafka up-kafka-observability stop-kafka stop-kafka-observability test-kafka-bridge
 .PHONY: config-observability up-observability stop-observability
-.PHONY: bots reset-field config-load build-load load load-game
+.PHONY: bots reset-field config-load build-load load load-game load-game-http load-game-kafka
+.PHONY: demo-kafka-metering-outage
+.PHONY: kafka-lag gohl-events
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -54,6 +63,12 @@ config-hub: ## Validate the opt-in broadcast stack for ENV without printing valu
 
 config-stack: ## Validate the combined game, metering and hub stack for ENV
 	$(STACK_COMPOSE) config -q
+
+config-kafka: ## Validate the Kafka stack without printing values
+	$(KAFKA_COMPOSE) config -q
+
+config-kafka-observability: ## Validate the Kafka monitoring profile without printing values
+	$(KAFKA_OBSERVABILITY_COMPOSE) config -q
 
 config-observability: ## Validate the observability profile for ENV without printing values
 	$(OBSERVABILITY_COMPOSE) config -q
@@ -82,6 +97,18 @@ down-hub: ## Stop the opt-in broadcast stack
 up-stack: ## Start Kotiki, Gohl and the hub
 	$(STACK_COMPOSE) up -d --build $(STACK_SERVICES)
 
+up-kafka: ## Start Kotiki with Kafka and the Gohl metering bridge
+	$(KAFKA_COMPOSE) up --wait --build --scale metering-bridge=$(METERING_BRIDGE_REPLICAS) $(KAFKA_SERVICES)
+
+up-kafka-observability: ## Start the Kafka stack with Prometheus and Grafana
+	$(KAFKA_OBSERVABILITY_COMPOSE) up --wait --build --scale metering-bridge=$(METERING_BRIDGE_REPLICAS) $(KAFKA_SERVICES) kafka-exporter prometheus grafana
+
+stop-kafka: ## Stop the Kafka broker and metering bridge
+	$(KAFKA_COMPOSE) stop metering-bridge kafka
+
+stop-kafka-observability: ## Stop Prometheus, Grafana and the Kafka exporter
+	$(KAFKA_OBSERVABILITY_COMPOSE) stop prometheus grafana kafka-exporter
+
 up-observability: ## Start Kotiki, Gohl, the hub, Prometheus and Grafana
 	$(OBSERVABILITY_COMPOSE) up -d --build $(STACK_SERVICES) prometheus grafana
 
@@ -102,7 +129,37 @@ load: ## Run the selected SSE load scenario against the local hub
 	$(LOAD_COMPOSE) run --rm --no-deps -e LOAD_SCENARIO="$(LOAD_SCENARIO)" load run -o experimental-prometheus-rw /load/hub.js
 
 load-game: ## Run local gameplay with viewers following real field updates
-	$(COMPOSE) exec -T app python load/game.py --players "$(BOT_PLAYERS)" --viewers "$(VIEWERS)" --seconds "$(BOT_SECONDS)"
+	$(COMPOSE) exec -T --interactive=false app python load/game.py $(GAME_LOAD_ARGS)
+
+load-game-http: LOAD_GAME_TRANSPORT = http
+load-game-http: ## Run gameplay load against the HTTP stack
+
+load-game-kafka: LOAD_GAME_TRANSPORT = kafka
+load-game-kafka: ## Run gameplay load against the Kafka stack
+
+load-game-http load-game-kafka:
+	$(COMPOSE) exec -T --interactive=false app sh -ec '\
+		if [ "$${KOTIKI_EVENT_TRANSPORT:-http}" != "$$1" ]; then \
+			printf "Start the stack in %s mode first.\n" "$$1" >&2; exit 1; \
+		fi; \
+		shift; exec python load/game.py "$$@"' sh "$(LOAD_GAME_TRANSPORT)" $(GAME_LOAD_ARGS)
+
+demo-kafka-metering-outage: ## Run gameplay while the local Gohl database is stopped
+	@test "$(ENV)" = dev || { printf '%s\n' 'This scenario requires ENV=dev.' >&2; exit 1; }
+	@$(COMPOSE) exec -T app sh -ec 'test "$${KOTIKI_EVENT_TRANSPORT:-http}" = kafka' || { \
+		printf '%s\n' 'Start the Kafka stack first.' >&2; exit 1; }
+	@$(KAFKA_COMPOSE) ps --status running --services metering-postgres | grep -qx metering-postgres || { \
+		printf '%s\n' 'The local Gohl database must be running first.' >&2; exit 1; }
+	$(KAFKA_COMPOSE) stop metering-postgres && ( \
+		trap '$(KAFKA_COMPOSE) start metering-postgres' EXIT; \
+		$(MAKE) load-game-kafka && sleep 6 \
+	)
+
+kafka-lag: ## Query Kafka consumer lag by group from Prometheus
+	$(PROMETHEUS_QUERY) 'sum by (consumergroup) (kafka_consumergroup_lag{job="kotiki-kafka",topic="cat.placed"} >= 0)' < load/prometheus.py
+
+gohl-events: ## Query Gohl written and duplicate event counters from Prometheus
+	$(PROMETHEUS_QUERY) 'sum by (__name__) ({job="gohl",__name__=~"metering_events_(written|duplicates)_total"})' < load/prometheus.py
 
 ps: ## List services
 	$(COMPOSE) ps
@@ -119,6 +176,9 @@ test-db: ## Prepare the isolated test database on the local PostgreSQL server
 
 test: ## Run tests using the isolated test database
 	$(TEST_COMPOSE) run $(TEST_BUILD) --rm --no-deps -e COVERAGE_FILE=/tmp/.coverage -e PYTEST_ADDOPTS='-p no:cacheprovider' app pytest --cov=kotiki --cov-report=term-missing
+
+test-kafka-bridge: ## Test the Kafka-to-Gohl bridge
+	docker run --rm -v "$(CURDIR)/bridge/metering:/src:ro" -w /src golang:1.26.12-bookworm go test -mod=readonly ./...
 
 lint: ## Run linters in the running dev app by default
 	$(COMPOSE) $(LINT_RUN) -e FORCE_COLOR=1 -e MYPY_FORCE_COLOR=1 app sh -ec '\

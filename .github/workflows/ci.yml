@@ -64,10 +64,20 @@ jobs:
           printf '%s\n' 'HUB_IMAGE=kotiki-hub:ci' \
             'HUB_PUBLISH_TOKEN=ci-placeholder-for-broadcast-only' >> .env.test
           make config-stack ENV=test
+          make config-kafka ENV=test
           printf '%s\n' 'GRAFANA_ADMIN_PASSWORD=ci-grafana-only' >> .env.test
           make config-observability ENV=test
+          make config-kafka-observability ENV=test
           make config-load ENV=test
           jq -e '.uid and (.panels | length > 0)' monitoring/grafana/dashboards/*.json
+
+  kafka-bridge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: make test-kafka-bridge
 
   pr-title:
     if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'

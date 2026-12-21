@@ -20,14 +20,23 @@ validates the move and stores it in PostgreSQL. The first round uses a board of
 64 × 64 cells with one logical pixel per cell. Both dimensions are set at
 startup and fixed for the round.
 
-The same transaction records a placement in the metering outbox. Once the
-transaction commits, the app can notify the broadcast hub on the `field`
-topic. Once Gohl accepts an outbox batch, the sender invalidates the local
-leaderboard cache and notifies the hub on the `leaderboard` topic.
+In HTTP mode, the same transaction records a placement in the metering outbox.
+Once the transaction commits, the app can notify the broadcast hub on the
+`field` topic. Once Gohl accepts an outbox batch, the sender invalidates the
+local leaderboard cache and notifies the hub on the `leaderboard` topic.
 
 With the hub enabled, the browser gets field notifications through the game
 API's SSE relay and fetches the authoritative field snapshot. It polls the
 snapshot once per second while the stream is unavailable or disabled.
+
+### Kafka mode
+
+When the Kafka profile is active, the placement transaction stores one
+`cat.placed` event in a separate outbox. Kotiki publishes it with the team as
+the key. The Go bridge reads the event to send a metering batch to Gohl.
+Kotiki Hub reads the same event in its own consumer group and emits its
+public fields on the existing SSE stream. The game still reads totals from
+the Gohl HTTP API. See [ADR 0032](adr/0032-add-an-opt-in-kafka-event-transport.md).
 
 ## Observability
 
@@ -41,5 +50,8 @@ Prometheus data source and exposes its UI on the host loopback interface.
 The dashboards show where work accumulates. The game tracks placements and
 outbox age, the hub tracks subscriber delivery and disconnects, and Gohl
 tracks event ingestion, queue depth and write latency.
+
+The Kafka monitoring profile also scrapes Kafka Exporter. Its dashboard
+shows the lag of the metering and hub consumer groups by topic partition.
 
 Decisions behind this design are recorded in [adr/](adr/).

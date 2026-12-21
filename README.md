@@ -100,6 +100,19 @@ Prometheus scrapes the services over the Compose network. Use
 game and its integrations running.
 See [ADR 0028](docs/adr/0028-use-an-opt-in-observability-profile.md).
 
+## Kafka mode
+
+Use `make up-kafka` to run the game, hub, Gohl, a local Kafka broker, and the
+Go metering bridge. Use `make up-kafka-observability` to add Prometheus,
+Grafana, and Kafka lag metrics. The broker listens on the Compose network.
+Both Kafka startup commands wait for the hub to receive its partition assignment.
+
+`make up-stack` selects direct HTTP delivery. `make load-game-http` and
+`make load-game-kafka` run the same player and viewer scenario against their
+respective modes. Set `HUB_IMAGE` to a build with Kafka consumer support for
+the Kafka run. See the [performance guide](docs/performance.md#compare-http-and-kafka)
+and [ADR 0032](docs/adr/0032-add-an-opt-in-kafka-event-transport.md).
+
 ## Local load runs
 
 Use `make bots` to generate real game traffic. Use `make build-load` and

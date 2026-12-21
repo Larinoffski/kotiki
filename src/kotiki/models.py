@@ -14,6 +14,7 @@ from sqlalchemy import (
     Uuid,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 
 metadata = MetaData()
 
@@ -71,4 +72,13 @@ Index(
     "ix_outbox_pending_occurred_at",
     outbox.c.occurred_at,
     postgresql_where=outbox.c.status == "pending",
+)
+
+kafka_outbox = Table(
+    "kafka_outbox",
+    metadata,
+    Column("event_id", Uuid(as_uuid=True), primary_key=True),
+    Column("topic", String, nullable=False),
+    Column("partition_key", String, nullable=False),
+    Column("payload", JSONB, nullable=False),
 )

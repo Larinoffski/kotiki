@@ -10,7 +10,7 @@ from kotiki.database import database_url_from_environment
 from kotiki.models import metadata
 
 
-def test_initial_migration_creates_game_tables_and_is_idempotent() -> None:
+def test_migrations_create_game_tables_and_are_idempotent() -> None:
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True)
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True)
 
@@ -31,11 +31,17 @@ def test_initial_migration_creates_game_tables_and_is_idempotent() -> None:
                     "outbox": sorted(
                         column["name"] for column in schema.get_columns("outbox")
                     ),
+                    "kafka_outbox": sorted(
+                        column["name"] for column in schema.get_columns("kafka_outbox")
+                    ),
                     "cat_primary_key": sorted(
                         schema.get_pk_constraint("cats")["constrained_columns"]
                     ),
                     "outbox_primary_key": sorted(
                         schema.get_pk_constraint("outbox")["constrained_columns"]
+                    ),
+                    "kafka_outbox_primary_key": sorted(
+                        schema.get_pk_constraint("kafka_outbox")["constrained_columns"]
                     ),
                     "cat_foreign_keys": schema.get_foreign_keys("cats"),
                 }
@@ -46,7 +52,8 @@ def test_initial_migration_creates_game_tables_and_is_idempotent() -> None:
 
     schema = asyncio.run(inspect_schema())
 
-    assert {"players", "cats", "outbox", "alembic_version"} <= schema["tables"]
+    game_tables = {"players", "cats", "outbox", "kafka_outbox"}
+    assert game_tables | {"alembic_version"} <= schema["tables"]
     assert schema["players"] == [
         "id",
         "last_placed_at",
@@ -75,9 +82,11 @@ def test_initial_migration_creates_game_tables_and_is_idempotent() -> None:
         "tenant_id",
     ]
     assert schema["outbox_primary_key"] == ["event_id"]
+    assert schema["kafka_outbox"] == ["event_id", "partition_key", "payload", "topic"]
+    assert schema["kafka_outbox_primary_key"] == ["event_id"]
     foreign_key = schema["cat_foreign_keys"][0]
     assert foreign_key["name"] == "fk_cats_player_id_players"
     assert foreign_key["constrained_columns"] == ["player_id"]
     assert foreign_key["referred_table"] == "players"
     assert foreign_key["referred_columns"] == ["id"]
-    assert set(metadata.tables) == {"players", "cats", "outbox"}
+    assert set(metadata.tables) == game_tables

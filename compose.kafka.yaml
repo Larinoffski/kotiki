@@ -1,0 +1,89 @@
+services:
+  app:
+    extends:
+      file: compose.hub.yaml
+      service: app
+    environment:
+      KOTIKI_EVENT_TRANSPORT: kafka
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          from http.client import HTTPConnection
+
+          for host, port, path, status in (
+              ('127.0.0.1', 8000, '/healthz', 200),
+              ('hub', 8080, '/readyz', 204),
+          ):
+              connection = HTTPConnection(host, port, timeout=1)
+              connection.request('GET', path)
+              if connection.getresponse().status != status:
+                  raise SystemExit(1)
+              connection.close()
+      interval: 2s
+      timeout: 3s
+      retries: 40
+
+  hub:
+    extends:
+      file: compose.hub.include.yaml
+      service: hub
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  kafka:
+    image: apache/kafka:4.3.2
+    profiles: [kafka]
+    environment:
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_NUM_PARTITIONS: 7
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test:
+        [CMD, /opt/kafka/bin/kafka-broker-api-versions.sh, --bootstrap-server, kafka:9092]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  metering-bridge:
+    build: ./bridge/metering
+    profiles: [kafka]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      METERING_URL: http://metering-app:8080
+      METERING_TOKEN: ${METERING_TOKEN:?}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      metering-app:
+        condition: service_started
+    restart: on-failure
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  kafka-data:

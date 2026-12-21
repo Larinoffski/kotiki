@@ -1,7 +1,8 @@
 """Cat placement API and transactional cooldown tests."""
 
 import asyncio
-from collections.abc import AsyncIterator
+import json
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime
 from hashlib import sha256
@@ -18,7 +19,7 @@ from kotiki.models import cats, outbox, players
 
 
 @asynccontextmanager
-async def client_context() -> AsyncIterator[httpx.AsyncClient]:
+async def client_context() -> AsyncGenerator[httpx.AsyncClient]:
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
@@ -120,6 +121,128 @@ def test_placement_publishes_field_update_after_commit() -> None:
             assert response.status_code == 200
             assert notifications == [("field", response.json())]
             assert response.headers["X-Field-Update-Published"] == "true"
+
+    asyncio.run(run())
+
+
+def test_kafka_mode_queues_one_cat_placed_event_for_a_committed_move(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def run() -> None:
+        async def idle() -> None:
+            pass
+
+        async def wait_for_ack(topic: str, value: bytes, *, key: bytes) -> None:
+            await asyncio.Event().wait()
+
+        monkeypatch.setenv("KOTIKI_EVENT_TRANSPORT", "kafka")
+        monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
+        producer = SimpleNamespace(start=idle, stop=idle, send_and_wait=wait_for_ack)
+        monkeypatch.setattr("kotiki.main.create_kafka_producer", lambda _: producer)
+        async with client_context() as client:
+            await join(client, "Mochi", "red")
+            player_id = UUID(client.cookies["kotiki_session"])
+            subject_id = sha256(
+                b"kotiki:metering:subject:v1:" + player_id.bytes
+            ).hexdigest()
+            placement = {"x": 16, "y": 27, "color": "#ff595e"}
+
+            response = await client.post("/api/cats", json=placement)
+            assert response.status_code == 200
+            assert (await client.post("/api/cats", json=placement)).status_code == 429
+
+            async with app.state.engine.connect() as connection:
+                event_id, placed_at = (
+                    await connection.execute(
+                        select(cats.c.event_id, cats.c.placed_at).where(
+                            cats.c.x == placement["x"], cats.c.y == placement["y"]
+                        )
+                    )
+                ).one()
+                queued = (
+                    await connection.execute(
+                        text(
+                            "SELECT event_id, topic, partition_key, payload "
+                            "FROM kafka_outbox "
+                            "WHERE payload ->> 'subject_id' = :subject_id"
+                        ),
+                        {"subject_id": subject_id},
+                    )
+                ).one()
+                direct_event_count = await connection.scalar(
+                    select(func.count())
+                    .select_from(outbox)
+                    .where(outbox.c.subject_id == subject_id)
+                )
+
+            assert direct_event_count == 0
+            assert (queued.event_id, queued.topic, queued.partition_key) == (
+                event_id,
+                "cat.placed",
+                "red",
+            )
+            assert queued.payload == {
+                **response.json(),
+                "event_id": str(event_id),
+                "tenant_id": "red",
+                "subject_id": subject_id,
+                "meter": "cats_placed",
+                "quantity": 1,
+                "occurred_at": placed_at.isoformat().replace("+00:00", "Z"),
+            }
+
+    asyncio.run(run())
+
+
+def test_kafka_mode_starts_and_stops_the_producer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def run() -> None:
+        delivered = asyncio.Event()
+        lifecycle: list[str] = []
+        received: list[tuple[str, bytes, dict[str, object]]] = []
+        subject_id = ""
+
+        class Producer:
+            def __init__(self, bootstrap_servers: str) -> None:
+                assert bootstrap_servers == "kafka:9092"
+
+            async def start(self) -> None:
+                lifecycle.append("start")
+
+            async def stop(self) -> None:
+                lifecycle.append("stop")
+
+            async def send_and_wait(
+                self, topic: str, value: bytes, *, key: bytes
+            ) -> None:
+                payload = json.loads(value)
+                if payload["subject_id"] == subject_id:
+                    received.append((topic, key, payload))
+                    delivered.set()
+
+        monkeypatch.setenv("KOTIKI_EVENT_TRANSPORT", "kafka")
+        monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
+        monkeypatch.setattr(
+            "kotiki.main.create_kafka_producer", Producer, raising=False
+        )
+        async with client_context() as client:
+            await join(client, "Mochi", "blue")
+            player_id = UUID(client.cookies["kotiki_session"])
+            subject_id = sha256(
+                b"kotiki:metering:subject:v1:" + player_id.bytes
+            ).hexdigest()
+            response = await client.post(
+                "/api/cats", json={"x": 18, "y": 29, "color": "#ff595e"}
+            )
+            assert response.status_code == 200
+            assert lifecycle == ["start"]
+            await asyncio.wait_for(delivered.wait(), timeout=5)
+
+        assert lifecycle == ["start", "stop"]
+        [(topic, key, payload)] = received
+        assert (topic, key) == ("cat.placed", b"blue")
+        assert response.json().items() <= payload.items()
 
     asyncio.run(run())
 
