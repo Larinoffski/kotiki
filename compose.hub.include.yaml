@@ -1,0 +1,11 @@
+services:
+  hub:
+    image: ${HUB_IMAGE:?}
+    environment:
+      HUB_PUBLISH_TOKEN: ${HUB_PUBLISH_TOKEN:?}
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

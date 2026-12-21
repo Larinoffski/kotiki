@@ -1,16 +1,8 @@
+include:
+  - ./compose.hub.include.yaml
+
 services:
   app:
     environment:
       HUB_URL: http://hub:8080
       HUB_PUBLISH_TOKEN: ${HUB_PUBLISH_TOKEN:?}
-
-  hub:
-    image: ${HUB_IMAGE:?}
-    environment:
-      HUB_PUBLISH_TOKEN: ${HUB_PUBLISH_TOKEN:?}
-    init: true
-    read_only: true
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true

@@ -29,11 +29,14 @@ METERING_COMPOSE = $(COMPOSE) -f compose.metering.yaml
 HUB_COMPOSE = $(COMPOSE) -f compose.hub.yaml
 TEST_COMPOSE = $(COMPOSE) $(TEST_SOURCE_COMPOSE) -f compose.test.yaml
 TEST_BUILD = --build
-OBSERVABILITY_COMPOSE = $(METERING_COMPOSE) -f compose.hub.yaml -f compose.observability.yaml --profile observability
+STACK_COMPOSE = $(METERING_COMPOSE) -f compose.hub.yaml
+STACK_SERVICES = app db metering-app hub
+OBSERVABILITY_COMPOSE = $(STACK_COMPOSE) -f compose.observability.yaml --profile observability
 LOAD_COMPOSE = $(OBSERVABILITY_COMPOSE) -f compose.load.yaml --profile load
 
 .DEFAULT_GOAL := help
 .PHONY: help config config-metering config-hub up up-metering up-hub down down-metering down-hub ps logs sh test-db test lint fmt hooks
+.PHONY: config-stack up-stack
 .PHONY: config-observability up-observability stop-observability
 .PHONY: bots reset-field config-load build-load load load-game
 
@@ -48,6 +51,9 @@ config-metering: ## Validate the opt-in metering stack for ENV without printing 
 
 config-hub: ## Validate the opt-in broadcast stack for ENV without printing values
 	$(HUB_COMPOSE) config -q
+
+config-stack: ## Validate the combined game, metering and hub stack for ENV
+	$(STACK_COMPOSE) config -q
 
 config-observability: ## Validate the observability profile for ENV without printing values
 	$(OBSERVABILITY_COMPOSE) config -q
@@ -73,8 +79,11 @@ up-hub: ## Start the app, database, and opt-in broadcast hub
 down-hub: ## Stop the opt-in broadcast stack
 	$(HUB_COMPOSE) down
 
+up-stack: ## Start Kotiki, Gohl and the hub
+	$(STACK_COMPOSE) up -d --build $(STACK_SERVICES)
+
 up-observability: ## Start Kotiki, Gohl, the hub, Prometheus and Grafana
-	$(OBSERVABILITY_COMPOSE) up -d --build app db metering-app hub prometheus grafana
+	$(OBSERVABILITY_COMPOSE) up -d --build $(STACK_SERVICES) prometheus grafana
 
 stop-observability: ## Stop Prometheus and Grafana
 	$(OBSERVABILITY_COMPOSE) stop prometheus grafana
