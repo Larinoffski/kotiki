@@ -105,6 +105,30 @@ make test
 collecting tests. The same rules apply to direct invocations in any container.
 See [environment setup](envs/README.md) for the database privileges and CI setup.
 
+### Lint smoke check
+
+Run the probe from the repository root with the dev app running:
+
+```sh
+docker exec -i kotiki-app-1 sh -s < scripts/lint-probe.sh
+```
+
+| Check | Expected finding |
+| --- | --- |
+| **Ruff** | An unused import and a separate formatting violation. |
+| **Pylint** | Unreachable code after a `return`. |
+| **Flake8** | A function that exceeds the configured complexity limit. |
+| **mypy** | A function with missing type annotations. |
+| **Pyright** | A regular `str` passed where `LiteralString` is required. |
+| **Bandit** | An `assert` in source code. This fixture suppresses Ruff's `S101` on that one line to avoid a duplicate finding. |
+
+Each tool checks the full fixture set. The probe reports a failure if it misses
+its expected diagnostic or reports a finding in another tool's fixture. The
+fixtures are temporary and leave application files untouched. `pip-audit`
+checks installed dependencies and runs as part of the regular `make lint`
+command. See [ADR 0031](docs/adr/0031-extend-python-static-checks.md) for the
+reason each tool is included.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).

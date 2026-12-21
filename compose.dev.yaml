@@ -17,8 +17,7 @@ services:
     volumes:
       - ./src:/app/src:ro
       - ./tests:/app/tests:ro
-      - ./load/bots.py:/app/load/bots.py:ro
-      - ./load/game.py:/app/load/game.py:ro
-      - ./load/reset_field.py:/app/load/reset_field.py:ro
+      - ./load:/app/load:ro
       - ./migrations:/app/migrations:ro
       - ./alembic.ini:/app/alembic.ini:ro
+      - ./pyproject.toml:/app/pyproject.toml:ro

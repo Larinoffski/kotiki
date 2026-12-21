@@ -2,8 +2,20 @@
 
 All environments use the same `compose.yaml`, service definitions, and images.
 `ENV` sets `APP_ENV` and selects `.env.<env>`. Use `ENV_FILE` to supply a
-different path. `make lint` and `make test` default to `ENV=test`. Other
-targets default to `ENV=dev`. An explicit `ENV` takes precedence.
+different path. `make test` defaults to `ENV=test`. Other targets, including
+`make lint`, default to `ENV=dev`. An explicit `ENV` takes precedence.
+
+In `dev`, `make lint` runs inside the running `app` container and checks the
+mounted sources and lint configuration. It uses the tools and dependencies
+already installed in that container. Rebuild the development stack when the
+tool or dependency versions change. `make lint ENV=test` builds and checks an
+image from the current checkout, as in CI.
+
+Local `make test` mounts the same sources, tests, migrations, and project
+configuration into a one-off container. It reuses the development image and
+still verifies the isolated test database before running tests. Rebuild the
+image when dependencies or the Dockerfile change. In CI, `make test` builds
+and tests the image from the current checkout.
 
 For `make lint` and `make test` with `ENV=test`, Compose loads `.env.dev`
 when present for the shared settings, followed by `.env.test` for test
