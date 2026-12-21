@@ -1,7 +1,7 @@
 """Public board snapshot API tests."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -15,7 +15,7 @@ from load import reset_field
 
 
 @asynccontextmanager
-async def client_context() -> AsyncIterator[httpx.AsyncClient]:
+async def client_context() -> AsyncGenerator[httpx.AsyncClient]:
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),

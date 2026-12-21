@@ -1,7 +1,7 @@
 """Session creation, persistence, and cookie security tests."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from uuid import UUID
 
@@ -24,7 +24,7 @@ def test_session_openapi_documents_json_request_body() -> None:
 
 
 @asynccontextmanager
-async def client_context() -> AsyncIterator[httpx.AsyncClient]:
+async def client_context() -> AsyncGenerator[httpx.AsyncClient]:
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
