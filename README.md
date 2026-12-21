@@ -30,8 +30,8 @@ make up-metering
 ```
 
 This target starts `app`, `db`, and `metering-app`. Validate the remote Compose
-include without pulling images using `make config-metering ENV=test
-ENV_FILE=.env.example`; stop the stack with `make down-metering`. The remote
+include without pulling service images using `make config-metering`. Stop the
+stack with `make down-metering`. The remote
 include is pinned to Gohl `v1.0.0`, and `METERING_IMAGE` is pinned to its
 registry digest in `.env.example`. Update the include version and image digest
 together when changing Gohl releases. See [ADR 0022](docs/adr/0022-opt-in-gohl-compose-include.md).
@@ -52,10 +52,36 @@ Use two browser profiles to check live updates. Disconnect one profile, place a
 cat from the other, then reconnect the first profile and check its field.
 See [ADR 0026](docs/adr/0026-relay-broadcast-events-through-the-game-api.md).
 
+## Combined stack
+
+Set the metering and hub settings above in `.env.dev`, then start Kotiki,
+Gohl and the hub together:
+
+```sh
+make up-stack
+```
+
+The game, both PostgreSQL services and the hub share the `kotiki` Compose
+project. Compose includes Gohl's versioned service definition and the local
+hub fragment. `make config-stack` validates the combined configuration without
+starting services or pulling their images. See
+[ADR 0030](docs/adr/0030-compose-the-integrated-game-stack.md).
+
+```mermaid
+flowchart LR
+    Browser[Browser] -->|Moves and snapshot requests| Game[Kotiki API]
+    Game -->|Field and leaderboard SSE| Browser
+    Game -->|Placements and outbox| GameDB[(Kotiki PostgreSQL)]
+    Game -->|Metering batches and usage queries| Gohl[Gohl]
+    Gohl -->|Metering records| MeteringDB[(Gohl PostgreSQL)]
+    Game -->|Publish field and leaderboard updates| Hub[Kotiki Hub]
+    Hub -->|SSE streams| Game
+```
+
 ## Observability
 
-Set the existing metering and hub settings and `GRAFANA_ADMIN_PASSWORD` in
-`.env.dev`. Start the three services and the monitoring profile:
+Set `GRAFANA_ADMIN_PASSWORD` in `.env.dev` in addition to the integrated stack
+settings. Start the combined stack with Prometheus and Grafana:
 
 ```sh
 make up-observability
@@ -70,7 +96,8 @@ utilization and batch latency.
 
 Prometheus scrapes the services over the Compose network. Use
 `make config-observability` to validate the configuration and
-`make stop-observability` to stop Prometheus and Grafana.
+`make stop-observability` to stop Prometheus and Grafana while keeping the
+game and its integrations running.
 See [ADR 0028](docs/adr/0028-use-an-opt-in-observability-profile.md).
 
 ## Local load runs
@@ -104,6 +131,30 @@ make test
 `pytest` checks the connected database and role before running migrations or
 collecting tests. The same rules apply to direct invocations in any container.
 See [environment setup](envs/README.md) for the database privileges and CI setup.
+
+### Lint smoke check
+
+Run the probe from the repository root with the dev app running:
+
+```sh
+docker exec -i kotiki-app-1 sh -s < scripts/lint-probe.sh
+```
+
+| Check | Expected finding |
+| --- | --- |
+| **Ruff** | An unused import and a separate formatting violation. |
+| **Pylint** | Unreachable code after a `return`. |
+| **Flake8** | A function that exceeds the configured complexity limit. |
+| **mypy** | A function with missing type annotations. |
+| **Pyright** | A regular `str` passed where `LiteralString` is required. |
+| **Bandit** | An `assert` in source code. This fixture suppresses Ruff's `S101` on that one line to avoid a duplicate finding. |
+
+Each tool checks the full fixture set. The probe reports a failure if it misses
+its expected diagnostic or reports a finding in another tool's fixture. The
+fixtures are temporary and leave application files untouched. `pip-audit`
+checks installed dependencies and runs as part of the regular `make lint`
+command. See [ADR 0031](docs/adr/0031-extend-python-static-checks.md) for the
+reason each tool is included.
 
 ## Contributing
 
