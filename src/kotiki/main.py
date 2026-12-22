@@ -177,7 +177,10 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
                 )
         if event_transport == "kafka":
             async with kafka_publisher(
-                application.state.engine, kafka_bootstrap_servers, create_kafka_producer
+                application.state.engine,
+                kafka_bootstrap_servers,
+                create_kafka_producer,
+                metrics=application.state.game_metrics,
             ):
                 yield
         else:
