@@ -83,3 +83,42 @@ def test_player_honors_retry_after_on_cooldown(monkeypatch) -> None:
         assert result.placed == 1
 
     asyncio.run(run())
+
+
+def test_placement_timeout_keeps_prior_results(monkeypatch) -> None:
+    async def run() -> None:
+        now = 10.0
+        attempts = 0
+
+        async def sleep(seconds: float) -> None:
+            nonlocal now
+            now += seconds
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts, now
+            if request.url.path == "/api/session":
+                return httpx.Response(201)
+            assert request.url.path == "/api/cats"
+            attempts += 1
+            now += 0.25
+            if attempts == 2:
+                raise httpx.ReadTimeout("Placement timed out", request=request)
+            return httpx.Response(200)
+
+        monkeypatch.setattr(bots, "monotonic", lambda: now)
+        monkeypatch.setattr(bots, "sleep", sleep)
+        async with httpx.AsyncClient(
+            base_url=bots.GAME_URL, transport=httpx.MockTransport(handle)
+        ) as client:
+            result = await bots.play(
+                client, name="bot-3", team="blue", board_size=8, deadline=14.0
+            )
+
+        assert result == bots.BotResult(
+            placed=1,
+            cooldowns=0,
+            placement_times=(0.25,),
+            error="POST /api/cats: ReadTimeout",
+        )
+
+    asyncio.run(run())

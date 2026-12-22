@@ -20,6 +20,18 @@ COLORS = {"red": "#ff595e", "blue": "#1982c4"}
 class BotResult:
     placed: int
     cooldowns: int
+    placement_times: tuple[float, ...] = ()
+    error: str | None = None
+
+
+def describe_http_error(error: httpx.HTTPError) -> str:
+    request = error.request
+    detail = (
+        f"HTTP {error.response.status_code}"
+        if isinstance(error, httpx.HTTPStatusError)
+        else type(error).__name__
+    )
+    return f"{request.method} {request.url.path}: {detail}"
 
 
 async def play(
@@ -31,20 +43,35 @@ async def play(
     deadline: float,
 ) -> BotResult:
     """Play in one independent browser-like session until the deadline."""
-    session = await client.post("/api/session", json={"name": name, "team": team})
-    session.raise_for_status()
+    try:
+        session = await client.post("/api/session", json={"name": name, "team": team})
+        session.raise_for_status()
+    except httpx.HTTPError as error:
+        return BotResult(0, 0, error=describe_http_error(error))
+
     placed = 0
     cooldowns = 0
+    placement_times: list[float] = []
 
     while monotonic() < deadline:
-        response = await client.post(
-            "/api/cats",
-            json={
-                "x": randbelow(board_size),
-                "y": randbelow(board_size),
-                "color": COLORS[team],
-            },
-        )
+        started = monotonic()
+        try:
+            response = await client.post(
+                "/api/cats",
+                json={
+                    "x": randbelow(board_size),
+                    "y": randbelow(board_size),
+                    "color": COLORS[team],
+                },
+            )
+            if response.status_code != 429:
+                response.raise_for_status()
+        except httpx.HTTPError as error:
+            return BotResult(
+                placed, cooldowns, tuple(placement_times), describe_http_error(error)
+            )
+
+        placement_times.append(monotonic() - started)
         delay = MOVE_INTERVAL_SECONDS
         if response.status_code == 429:
             cooldowns += 1
@@ -53,14 +80,13 @@ async def play(
             except ValueError:
                 pass
         else:
-            response.raise_for_status()
             placed += 1
 
         remaining = deadline - monotonic()
         if remaining > 0:
             await sleep(min(delay, remaining))
 
-    return BotResult(placed, cooldowns)
+    return BotResult(placed, cooldowns, tuple(placement_times))
 
 
 async def run_players(players: int, seconds: int) -> list[BotResult]:
@@ -114,6 +140,8 @@ def main() -> None:
         f"Players: {args.players}; placements: {sum(row.placed for row in results)}; "
         f"cooldowns: {sum(row.cooldowns for row in results)}"
     )
+    if errors := sorted({row.error for row in results if row.error is not None}):
+        raise SystemExit("Bot errors: " + ", ".join(errors))
 
 
 if __name__ == "__main__":

@@ -98,20 +98,73 @@ make load-game BOT_PLAYERS=2 VIEWERS=4 BOT_SECONDS=10
 make load-game BOT_PLAYERS=20 VIEWERS=80 BOT_SECONDS=15
 ```
 
-The runner opens the viewer connections to `/api/events/field` and reads an
-initial `/api/field` snapshot before starting the same bots used by `make bots`.
-Real placements trigger hub broadcasts. Viewers request snapshots in response
-and coalesce events received during an in-flight refresh, as the browser does.
-The console reports committed placements, cooldowns, delivered field events,
-refresh counts, and p50, p95, and p99 snapshot request latency. The initial
-snapshots are excluded from the refresh timings. Use **Kotiki game**,
-**Kotiki Hub**, and **Gohl metering** to observe the same run.
+The runner attempts each `/api/events/field` connection and reads an initial
+`/api/field` snapshot for each connected viewer before starting the bots. Real
+placements trigger hub broadcasts. Viewers request snapshots in response and
+coalesce events received during an in-flight refresh, as the browser does.
+The console reports confirmed placements per configured second, cooldowns,
+delivered field events, refresh counts, and p50, p95, and p99 request latency
+for completed placements and cooldown responses, and for completed snapshot
+refreshes. The initial snapshots are excluded from the refresh timings.
+Use **Kotiki game**, **Kotiki Hub**, and **Gohl metering** to observe the run.
 
-The run fails if any requested viewer fails to connect or loses its stream,
-or if a viewer records no field updates or completed refreshes. Reduce the
-viewer count and repeat if the stack refuses the requested concurrency. Running
-`make bots` and `make load` together exercises two concurrent workloads. The
-k6 readers still receive synthetic `leaderboard` messages on their own topic.
+The game runner accepts bot and viewer counts above 128 and 256, respectively.
+Use `VIEWERS=0` for a run with bots only. A viewer that fails to connect or
+loses its stream does not interrupt the workload. The report counts requested,
+opened, rejected, and disconnected streams, and groups request errors by method,
+endpoint, and HTTP status or exception type. It exits with a nonzero status
+after the report if there were errors, no placements were confirmed, or any
+requested viewer received no field updates or completed no refreshes. A timed-out
+placement may still have been committed by the server. Running `make bots` and
+`make load` together exercises two concurrent workloads. The k6 readers still
+receive synthetic `leaderboard` messages on their own topic.
+
+### Repeatable capacity experiments
+
+From the repository root, run a saved experiment against the running development
+stack. Use the same transport and stack settings throughout a run.
+
+| Command | Purpose and workload |
+| --- | --- |
+| `sh load/experiments/bot-capacity.sh` | Measure placement throughput and latency without SSE or viewer refreshes. Steps use 32, 64, 128, and 160 bots. [Script](../load/experiments/bot-capacity.sh) |
+| `sh load/experiments/viewer-capacity.sh` | Measure the effect of connection and snapshot refresh load on reads and placements. Two bots generate updates for 20, 50, 80, and 100 SSE viewers. [Script](../load/experiments/viewer-capacity.sh) |
+| `sh load/experiments/sse-connection-boundary.sh` | Check whether the application still accepts 100 streams and reports a partial refusal at 101. Two bots continue placing cats in both steps. At the observed limit, expect one HTTP 503 and a nonzero exit after the second report. [Script](../load/experiments/sse-connection-boundary.sh) |
+| `sh load/experiments/mixed-capacity.sh` | Find where writes and live updates begin to degrade under combined load. The bot/viewer steps are 16/25, 32/50, 64/75, and 128/100. Compare placements per second, SSE deliveries, snapshot latency, and timeouts by route. [Script](../load/experiments/mixed-capacity.sh) |
+
+Run `sh load/experiments/kafka-outbox-capacity.sh` on the Kafka stack to
+measure 2, 4, 8, 12, and 16 bots with 25 SSE viewers. It waits for an empty
+database outbox before each step and after the last step. Run the outbox
+sampler alongside it to compare the peak queue size and oldest event age
+for each step. The capacity script stops if the queue is still nonempty
+after 60 checks spaced two seconds apart.
+[Capacity script](../load/experiments/kafka-outbox-capacity.sh),
+[Outbox sampler](../load/experiments/watch-kafka-outbox.sh).
+
+Run `sh load/experiments/kafka-outbox-diagnostics.sh` on the Kafka stack
+with Prometheus to repeat the 4- and 8-bot steps. The game runner reports
+its process CPU time, including viewer startup and drain. The diagnostics
+script saves the last five minutes of app process CPU and Kafka outbox phase
+histograms to a Git-ignored `.log` file. Match the samples to the UTC step
+timestamps. The `up` series identifies missing app scrapes.
+[Diagnostics script](../load/experiments/kafka-outbox-diagnostics.sh).
+
+`kotiki_kafka_outbox_phase_seconds` records connection acquisition, the
+outbox SELECT, the Kafka acknowledgement wait, the DELETE, and the database
+commit separately. It records only successfully committed publications and
+excludes idle polls. Connection acquisition includes opening a new connection
+if needed. The Kafka phase includes producer work and the application's wait
+for the acknowledgement. `process_cpu_seconds_total` measures the app process,
+which includes the sender. Compare its change over the measured interval with
+the CPU time reported by the separate generator process.
+
+The shared runner logs the UTC start and end of each 30-second step and
+returns a nonzero status if any step fails. The placements remain on the development field, so field
+occupancy can rise between steps. Each report prints the active transport.
+Set `LOAD_TRANSPORT=http` or `LOAD_TRANSPORT=kafka` when invoking a script to
+require that transport. Each step verifies the mode before it starts. Record
+the initial field occupancy and results alongside the other measurements
+below. [Shared runner](../load/experiments/run-series.sh),
+[Make targets](../make/load.mk).
 
 ### Compare HTTP and Kafka
 
@@ -125,12 +178,30 @@ with Kafka consumer support.
 | HTTP | `make up-observability` | `make load-game-http BOT_PLAYERS=20 VIEWERS=80 BOT_SECONDS=30` |
 | Kafka | `make up-kafka-observability` | `make load-game-kafka BOT_PLAYERS=20 VIEWERS=80 BOT_SECONDS=30` |
 
+To compare the full mixed series, use the same initial field occupancy and run
+the script once against each stack.
+
+```sh
+LOAD_TRANSPORT=http sh load/experiments/mixed-capacity.sh
+LOAD_TRANSPORT=kafka sh load/experiments/mixed-capacity.sh
+```
+
 If switching from Kafka to HTTP, run `make stop-kafka-observability` and
 `make stop-kafka` before starting the HTTP stack. Let each run's outbox or
 consumer lag drain before switching modes. Report the test window, committed
 moves per second, snapshot p95, delivered field events, and viewer failures.
 Compare the metering outbox in HTTP mode with the consumer lag in Kafka mode.
 **Kotiki Kafka** shows outstanding records by consumer group and partition.
+
+If viewers receive fewer Kafka-backed updates than expected, sample the
+database outbox while the experiment runs. In a separate terminal, run
+`sh load/experiments/watch-kafka-outbox.sh` before starting the mixed series.
+The script shows one status line per sample in the terminal and saves it in
+a new Git-ignored `.log` file. Each line records UTC time, pending row count,
+and age in seconds of the oldest event waiting for publication to Kafka.
+After the load ends and the pending count returns to zero, stop the sampler
+with Ctrl+C. Compare those samples with the consumer lag for records already
+in the broker. [Outbox sampling script](../load/experiments/watch-kafka-outbox.sh).
 
 #### Kafka failure and replay scenarios
 
@@ -266,6 +337,208 @@ run with 100 viewers opened the connections, but the hub joined its consumer
 group after the viewers disconnected. The broker retained all 28 placements
 and hub lag returned to zero. The Kafka startup check now waits for partition
 assignment before returning.
+
+In a 30-second repeat with two bots and the updated runner, the accepted
+viewers remained connected and received one field event per confirmed
+placement. The 101-viewer run finished its workload, printed its results,
+and exited with status 1 after one `GET /api/events/field` returned HTTP 503.
+The transport and initial field occupancy were not recorded for this repeat.
+
+| Requested | Opened | Rejected | Placements | Field events | Snapshot refreshes | Placement p95 | Snapshot p95 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 | 100 | 0 | 41 | 4,100 | 2,074 | 582.4 ms | 1,703.3 ms |
+| 101 | 100 | 1 | 42 | 4,200 | 2,089 | 561.8 ms | 1,693.0 ms |
+
+### Bot capacity without SSE viewers
+
+All four 30-second steps completed with zero cooldown responses and no
+reported request errors. The runner reached 160 bots and confirmed 133.20
+placements per second. Throughput was still rising at the final step. The
+transport and initial field occupancy were not recorded for this series.
+
+| Bots | Placements | Placements/s | Placement p50 | Placement p95 | Placement p99 |
+| --- | --- | --- | --- | --- | --- |
+| 32 | 864 | 28.80 | 59.0 ms | 121.6 ms | 134.5 ms |
+| 64 | 1,728 | 57.60 | 29.0 ms | 155.4 ms | 195.3 ms |
+| 128 | 3,272 | 109.07 | 19.0 ms | 184.0 ms | 368.1 ms |
+| 160 | 3,996 | 133.20 | 14.4 ms | 187.4 ms | 408.7 ms |
+
+### Viewer capacity with two bots
+
+Both stacks opened every requested stream and kept it connected. At every
+step, the viewer event count equaled confirmed placements multiplied by
+open streams. Snapshot p95 rose from 554.2 to 1,935.1 ms in HTTP and from
+523.6 to 1,874.1 ms in Kafka. Initial field occupancy was not recorded.
+
+#### HTTP viewer results
+
+| Viewers | Placements | Field events | Snapshot refreshes | Placement p95 | Snapshot p95 |
+| --- | --- | --- | --- | --- | --- |
+| 20 | 56 | 1,120 | 1,122 | 50.5 ms | 554.2 ms |
+| 50 | 40 | 2,000 | 1,679 | 633.4 ms | 1,017.0 ms |
+| 80 | 38 | 3,040 | 1,713 | 771.1 ms | 1,555.7 ms |
+| 100 | 40 | 4,000 | 1,725 | 597.0 ms | 1,935.1 ms |
+
+#### Kafka viewer results
+
+| Viewers | Placements | Field events | Snapshot refreshes | Placement p95 | Snapshot p95 |
+| --- | --- | --- | --- | --- | --- |
+| 20 | 56 | 1,120 | 1,139 | 431.1 ms | 523.6 ms |
+| 50 | 44 | 2,200 | 1,758 | 456.6 ms | 918.2 ms |
+| 80 | 43 | 3,440 | 1,722 | 453.6 ms | 1,582.9 ms |
+| 100 | 43 | 4,300 | 1,787 | 513.3 ms | 1,874.1 ms |
+
+### Mixed bot and viewer capacity
+
+The HTTP stack opened all requested streams and the runner reported zero stream
+disconnects. At 32 bots and 50 viewers, the event count equaled one event
+for every confirmed placement on every open stream. At 64/75, the count
+was 65.6% of that reference even though the runner reported no request
+errors. At 128/100, the count was 43.7% of the reference. The runner
+reported 31 read timeouts on `GET /api/field`, 24 on `POST /api/cats`, and
+one on `POST /api/session`. Initial field occupancy was not recorded. Event
+counts describe deliveries observed by the runner.
+
+#### HTTP mixed results
+
+| Bots | Viewers | Placements | Placements/s | Field events | Snapshot refreshes | Placement p95 | Snapshot p95 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 16 | 25 | 307 | 10.23 | 7,675 | 1,513 | 684.3 ms | 604.3 ms |
+| 32 | 50 | 571 | 19.03 | 28,550 | 1,448 | 924.0 ms | 1,191.3 ms |
+| 64 | 75 | 940 | 31.33 | 46,275 | 1,298 | 1,518.2 ms | 2,065.8 ms |
+| 128 | 100 | 1,139 | 37.97 | 49,826 | 1,273 | 3,578.4 ms | 3,862.0 ms |
+
+#### Kafka mixed results
+
+All requested streams opened with zero reported disconnects. At 16/25,
+the viewer event count was 32.9% of confirmed placements multiplied by
+opened streams. At 128/100 it was 9.9% of that reference, compared with
+43.7% for HTTP. At that final step, Kafka confirmed 26.0% more placements
+than HTTP and reported 23 read timeouts on `GET /api/field`, nine on
+`POST /api/cats`, and three on `POST /api/session`. Initial field occupancy
+was not recorded. In the available five-second Prometheus samples, hub lag
+peaked at one record and metering lag at nine. Both returned to zero. The
+runner did not log step timestamps, so these samples cannot be matched to
+individual steps. The delivery counts cover the period when the runner was
+listening.
+
+| Bots | Viewers | Placements | Placements/s | Field events | Snapshot refreshes | Placement p95 | Snapshot p95 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 16 | 25 | 346 | 11.53 | 2,850 | 1,664 | 502.8 ms | 536.2 ms |
+| 32 | 50 | 661 | 22.03 | 5,805 | 1,668 | 581.9 ms | 1,112.5 ms |
+| 64 | 75 | 1,280 | 42.67 | 8,509 | 1,623 | 533.5 ms | 1,703.1 ms |
+| 128 | 100 | 1,435 | 47.83 | 14,196 | 1,644 | 3,102.2 ms | 3,621.3 ms |
+
+The Kafka repeat on 2026-12-21 reproduced the delivery gap. At 128/100,
+the runner confirmed 1,448 placements and observed 10,797 field events.
+It reported 21 read timeouts on `GET /api/field` and eight on
+`POST /api/cats`. All requested streams opened, with zero reported
+disconnects. The table shows each step's wall-clock interval, including
+startup and drain. The outbox samples for this repeat were unavailable.
+
+| UTC interval | Bots | Viewers | Placements | Placements/s | Field events | Snapshot refreshes | Placement p95 | Snapshot p95 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 22:29:38–22:30:11 | 16 | 25 | 339 | 11.30 | 2,650 | 1,550 | 532.4 ms | 598.9 ms |
+| 22:30:11–22:30:45 | 32 | 50 | 647 | 21.57 | 5,250 | 1,573 | 612.7 ms | 1,201.1 ms |
+| 22:30:45–22:31:21 | 64 | 75 | 1,220 | 40.67 | 7,517 | 1,481 | 644.8 ms | 1,917.4 ms |
+| 22:31:21–22:32:00 | 128 | 100 | 1,448 | 48.27 | 10,797 | 1,560 | 3,477.7 ms | 4,045.8 ms |
+
+#### Kafka outbox under mixed load
+
+A later mixed repeat on 2026-12-21 sampled the database outbox every two
+seconds. It started empty at 22:41:39 UTC. At 22:44:05 UTC, both queue size
+and oldest event age reached their sampled peaks: 2,892 rows and 94.13
+seconds. The queue first returned to zero at 22:44:15 UTC, about ten
+seconds after the last step finished.
+
+| UTC interval | Bots | Viewers | Confirmed placements | Field events | Peak outbox rows | Oldest event at peak, s |
+| --- | --- | --- | --- | --- | --- | --- |
+| 22:41:43–22:42:16 | 16 | 25 | 336 | 2,625 | 234 | 21.29 |
+| 22:42:16–22:42:50 | 32 | 50 | 645 | 5,460 | 632 | 30.60 |
+| 22:42:50–22:43:26 | 64 | 75 | 1,213 | 7,367 | 1,745 | 60.38 |
+| 22:43:26–22:44:05 | 128 | 100 | 1,262 | 11,881 | 2,892 | 94.13 |
+
+The queue grew during the first step, starting from zero. Later steps
+inherited pending rows from earlier ones. At the final step, the runner
+reported 24 read timeouts on `GET /api/field`, 23 on `POST /api/cats`,
+and two on `POST /api/session`. All 100 SSE streams opened and no stream
+disconnects were reported.
+
+The outbox measures a queue upstream of the broker, so this run confirms
+that placements can accumulate before publication to Kafka. The separate
+consumer lag samples from the preceding run measure a later part of the
+delivery path. The sender in `src/kotiki/kafka_sender.py` reads one row,
+waits for a broker acknowledgement, then deletes the row in the same
+database transaction. The outbox samples alone do not attribute the delay
+to database acquisition, broker acknowledgement, or application scheduling.
+
+#### Kafka outbox capacity with 25 viewers
+
+On 2026-12-21, five 30-second workloads started with empty outboxes and
+connected all 25 viewers, with zero reported stream disconnects or request
+errors. The 2- and 4-bot steps each delivered one field event per confirmed
+placement to every viewer. At eight bots, the queue began to accumulate and
+the viewers observed 64.9% of confirmed placements multiplied by the number
+of open streams. The first observed sustained accumulation under these
+conditions occurred between the tested steps at four and eight bots.
+
+| UTC interval | Bots | Placements | Placements/s | Field events | Peak outbox rows | Outbox rows at step finish | Oldest event at step finish, s |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 23:22:45–23:23:18 | 2 | 48 | 1.60 | 1,200 | 2 | 0 | — |
+| 23:23:18–23:23:51 | 4 | 89 | 2.97 | 2,225 | 4 | 0 | — |
+| 23:23:51–23:24:24 | 8 | 171 | 5.70 | 2,775 | 64 | 59 | 11.45 |
+| 23:24:26–23:24:59 | 12 | 254 | 8.47 | 2,575 | 155 | 150 | 19.28 |
+| 23:25:01–23:25:34 | 16 | 337 | 11.23 | 2,650 | 232 | 231 | 22.31 |
+
+The separate sampler supplied the peaks from its two-second samples. The
+capacity script supplied the immediate post-step values. The first empty
+checks after the 8-, 12-, and 16-bot steps came two, two, and three seconds
+after their finish timestamps, respectively.
+
+#### Kafka sender timing at the delivery boundary
+
+A repeat from 23:59:30 UTC on 2026-12-21 to 00:00:36 UTC on 2026-12-22
+held the viewer count at 25. Four bots confirmed 96 placements and viewers
+observed all 2,400 expected events. Eight bots confirmed 173 placements and
+viewers observed 2,900 of 4,325 expected events (67.1%). The outbox peaked
+at four and 60 rows, respectively. After the eight-bot step the immediate
+check found 57 rows, and the next check two seconds later found zero.
+
+The table gives the Prometheus histogram bucket containing the observed
+p95 for each phase. It uses counter differences from 23:59:38 to 00:00:03
+UTC for four bots (76 successful rows) and 00:00:08 to 00:00:33 UTC for
+eight bots (92 successful rows). Each sample window is 25 seconds long.
+
+| Measurement | 4 bots | 8 bots |
+| --- | ---: | ---: |
+| App CPU seconds in the 25-second sample window | 16.58 | 22.52 |
+| Generator CPU seconds across its full step | 2.352 over 32.040 s | 3.350 over 32.362 s |
+| PostgreSQL connection acquisition p95 | ≤1 ms | ≤1 ms |
+| Outbox SELECT p95 | 1–5 ms | 50–100 ms |
+| Kafka acknowledgement p95 | 1–5 ms | 100–250 ms |
+| Outbox DELETE p95 | 5–10 ms | 50–100 ms |
+| PostgreSQL commit p95 | 5–10 ms | 50–100 ms |
+
+The largest measured increase was in the Kafka acknowledgement phase.
+This duration includes the producer and the application's scheduling time.
+PostgreSQL operations also slowed while connection acquisition stayed
+within the first histogram bucket. App CPU rose from 66% to 90% of one
+logical core in the samples. These observations leave broker-side latency
+and application scheduling as separate possibilities.
+
+### High-load comparison
+
+Both modes were given 128 bots, 100 viewers, and a 30-second run window.
+Kafka completed the run and committed 2,575 placements. HTTP reached 516
+committed placements before the runner stopped on a read timeout. The HTTP
+run ended before its snapshot latency summary.
+
+For this workload, Kafka sustained placement writes through the full burst.
+Its viewers received 13,400 field events while connected, and the hub processed
+much of the backlog after they disconnected. The HTTP hub recorded 45,300 SSE
+deliveries before the run stopped. Evaluate live-update resilience separately
+using end-to-end delivery latency and the number of updates received within
+the same observation window.
 
 ### Kafka metering database outage
 

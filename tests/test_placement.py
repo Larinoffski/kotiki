@@ -83,6 +83,8 @@ def test_metrics_track_committed_placements_and_pending_metering(monkeypatch) ->
             pending = "kotiki_outbox_pending_events"
             assert after[pending] == before[pending] + 1
             assert after["kotiki_outbox_oldest_pending_age_seconds"] >= 30
+            cpu_time = "process_cpu_seconds_total"
+            assert after[cpu_time] >= before[cpu_time]
 
             async with app.state.engine.begin() as connection:
                 await connection.execute(
