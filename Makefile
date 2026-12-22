@@ -16,13 +16,7 @@ export HOST_UID := $(shell id -u)
 export HOST_GID := $(shell id -g)
 export APP_BUILD_TARGET = $(if $(filter staging production,$(ENV)),prod,dev)
 export APP_USER = $(if $(filter staging production,$(ENV)),10001:10001,$(HOST_UID):$(HOST_GID))
-BOT_PLAYERS ?= 8
-BOT_SECONDS ?= 30
-VIEWERS ?= 8
-LOAD_SCENARIO ?= smoke
 METERING_BRIDGE_REPLICAS ?= 1
-GAME_LOAD_ARGS = --players "$(BOT_PLAYERS)" --viewers "$(VIEWERS)" --seconds "$(BOT_SECONDS)"
-PROMETHEUS_RANGE = $(if $(PROMETHEUS_MINUTES),--minutes "$(PROMETHEUS_MINUTES)")
 
 COMPOSE = docker compose -f compose.yaml $(if $(CHECK_BASE_ENV_FILE),--env-file "$(CHECK_BASE_ENV_FILE)") --env-file "$(ENV_FILE)"
 DEV_COMPOSE = $(if $(filter dev,$(ENV)),-f compose.dev.yaml)
@@ -38,19 +32,14 @@ KAFKA_COMPOSE = $(METERING_COMPOSE) -f compose.kafka.yaml --profile kafka
 KAFKA_SERVICES = $(STACK_SERVICES) kafka metering-bridge
 OBSERVABILITY_COMPOSE = $(STACK_COMPOSE) -f compose.observability.yaml --profile observability
 KAFKA_OBSERVABILITY_COMPOSE = $(KAFKA_COMPOSE) -f compose.observability.yaml -f compose.kafka.observability.yaml --profile observability
-LOAD_COMPOSE = $(OBSERVABILITY_COMPOSE) -f compose.load.yaml --profile load
-PROMETHEUS_QUERY = $(COMPOSE) exec -T app python - $(PROMETHEUS_RANGE)
 
 .DEFAULT_GOAL := help
 .PHONY: help config config-metering config-hub up up-metering up-hub down down-metering down-hub ps logs sh test-db test lint fmt hooks
 .PHONY: config-stack up-stack config-kafka config-kafka-observability up-kafka up-kafka-observability stop-kafka stop-kafka-observability test-kafka-bridge
 .PHONY: config-observability up-observability stop-observability
-.PHONY: bots reset-field config-load build-load load load-game load-game-http load-game-kafka
-.PHONY: demo-kafka-metering-outage
-.PHONY: kafka-lag gohl-events
 
 help: ## Show available targets
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
 config: ## Validate Compose for ENV without printing values
 	$(COMPOSE) config -q
@@ -72,9 +61,6 @@ config-kafka-observability: ## Validate the Kafka monitoring profile without pri
 
 config-observability: ## Validate the observability profile for ENV without printing values
 	$(OBSERVABILITY_COMPOSE) config -q
-
-config-load: ## Validate the local load profile for ENV without printing values
-	$(LOAD_COMPOSE) config -q
 
 up: ## Start services in the background
 	$(COMPOSE) up -d --build app db
@@ -114,52 +100,6 @@ up-observability: ## Start Kotiki, Gohl, the hub, Prometheus and Grafana
 
 stop-observability: ## Stop Prometheus and Grafana
 	$(OBSERVABILITY_COMPOSE) stop prometheus grafana
-
-bots: ## Play in the running development stack with local bots
-	$(COMPOSE) exec -T app python load/bots.py --players "$(BOT_PLAYERS)" --seconds "$(BOT_SECONDS)"
-
-reset-field: ## Clear all cells in the running local development field
-	@test "$(ENV)" = dev || { printf '%s\n' 'reset-field requires ENV=dev.' >&2; exit 1; }
-	$(COMPOSE) exec -T app python load/reset_field.py
-
-build-load: ## Build the pinned k6 image with SSE support
-	$(LOAD_COMPOSE) build load
-
-load: ## Run the selected SSE load scenario against the local hub
-	$(LOAD_COMPOSE) run --rm --no-deps -e LOAD_SCENARIO="$(LOAD_SCENARIO)" load run -o experimental-prometheus-rw /load/hub.js
-
-load-game: ## Run local gameplay with viewers following real field updates
-	$(COMPOSE) exec -T --interactive=false app python load/game.py $(GAME_LOAD_ARGS)
-
-load-game-http: LOAD_GAME_TRANSPORT = http
-load-game-http: ## Run gameplay load against the HTTP stack
-
-load-game-kafka: LOAD_GAME_TRANSPORT = kafka
-load-game-kafka: ## Run gameplay load against the Kafka stack
-
-load-game-http load-game-kafka:
-	$(COMPOSE) exec -T --interactive=false app sh -ec '\
-		if [ "$${KOTIKI_EVENT_TRANSPORT:-http}" != "$$1" ]; then \
-			printf "Start the stack in %s mode first.\n" "$$1" >&2; exit 1; \
-		fi; \
-		shift; exec python load/game.py "$$@"' sh "$(LOAD_GAME_TRANSPORT)" $(GAME_LOAD_ARGS)
-
-demo-kafka-metering-outage: ## Run gameplay while the local Gohl database is stopped
-	@test "$(ENV)" = dev || { printf '%s\n' 'This scenario requires ENV=dev.' >&2; exit 1; }
-	@$(COMPOSE) exec -T app sh -ec 'test "$${KOTIKI_EVENT_TRANSPORT:-http}" = kafka' || { \
-		printf '%s\n' 'Start the Kafka stack first.' >&2; exit 1; }
-	@$(KAFKA_COMPOSE) ps --status running --services metering-postgres | grep -qx metering-postgres || { \
-		printf '%s\n' 'The local Gohl database must be running first.' >&2; exit 1; }
-	$(KAFKA_COMPOSE) stop metering-postgres && ( \
-		trap '$(KAFKA_COMPOSE) start metering-postgres' EXIT; \
-		$(MAKE) load-game-kafka && sleep 6 \
-	)
-
-kafka-lag: ## Query Kafka consumer lag by group from Prometheus
-	$(PROMETHEUS_QUERY) 'sum by (consumergroup) (kafka_consumergroup_lag{job="kotiki-kafka",topic="cat.placed"} >= 0)' < load/prometheus.py
-
-gohl-events: ## Query Gohl written and duplicate event counters from Prometheus
-	$(PROMETHEUS_QUERY) 'sum by (__name__) ({job="gohl",__name__=~"metering_events_(written|duplicates)_total"})' < load/prometheus.py
 
 ps: ## List services
 	$(COMPOSE) ps
@@ -202,3 +142,5 @@ fmt: ## Format code
 
 hooks: ## Install the pre-commit hook from .githooks/
 	git config core.hooksPath .githooks
+
+include make/load.mk
