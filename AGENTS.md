@@ -18,8 +18,10 @@ Everything runs in Docker. Nothing is installed on the host: no language runtime
 - The user alone runs all local Make targets, linters, tests, and Docker
   operations, including builds and container lifecycle commands. Codex provides
   the exact commands and waits for the user's results when a local check is
-  required. Claude Code follows the rules for commands and actions in the user's
-  global Claude Code config (`~/.claude/CLAUDE.md`).
+  required. Claude Code runs Make targets or Docker only when the user
+  explicitly tells it to; otherwise it gives the exact commands and waits. It
+  follows the rules for commands and actions in the user's global Claude Code
+  config (`~/.claude/CLAUDE.md`).
 - Use `make <target>` or `docker compose exec app <cmd>` for local project tooling.
 - `make help` lists the available targets.
 - Run all local checks inside the project's existing dev containers. Reuse the
