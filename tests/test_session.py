@@ -25,12 +25,14 @@ def test_session_openapi_documents_json_request_body() -> None:
 
 @asynccontextmanager
 async def client_context() -> AsyncGenerator[httpx.AsyncClient]:
-    async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
             base_url="http://test",
-        ) as client:
-            yield client
+        ) as client,
+    ):
+        yield client
 
 
 def test_new_session_persists_player_and_returns_secure_cookie(monkeypatch) -> None:

@@ -6,13 +6,15 @@
       "Bash(git diff:*)",
       "Bash(git log:*)"
     ],
-    "deny": [
-      "Read(./envs/secrets/**)",
-      "Read(./.env)",
-      "Read(./.env.*)",
+    "ask": [
       "Bash(make:*)",
       "Bash(docker:*)",
       "Bash(docker-compose:*)"
+    ],
+    "deny": [
+      "Read(./envs/secrets/**)",
+      "Read(./.env)",
+      "Read(./.env.*)"
     ]
   },
   "hooks": {
