@@ -1,6 +1,7 @@
-# Project command allowances based on .claude/settings.json.
+# Project command rules based on .claude/settings.json.
 prefix_rule(pattern = ["git", ["status", "diff", "log"]], decision = "allow")
-prefix_rule(
-    pattern = ["make", ["help", "config", "up", "down", "ps", "logs", "sh", "test", "lint", "fmt", "hooks"]],
-    decision = "allow",
-)
+
+# The user alone runs Make targets and Docker operations (AGENTS.md, Commands).
+prefix_rule(pattern = ["make"], decision = "forbidden")
+prefix_rule(pattern = ["docker"], decision = "forbidden")
+prefix_rule(pattern = ["docker-compose"], decision = "forbidden")

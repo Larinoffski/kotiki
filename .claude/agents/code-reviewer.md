@@ -16,7 +16,7 @@ Checklist:
 - Conventions from AGENTS.md.
 - Performance: unbounded loops/queries.
 - N+1 queries: the project uses SQLAlchemy Core, not the ORM. Flag a `SELECT` executed inside a loop over rows; fetch related rows with one query (a join or `IN`) instead.
-- Async: no blocking calls (sync I/O, `time.sleep`, sync HTTP or DB clients) inside `async def`; every `AsyncSession` and `httpx.AsyncClient` is closed.
+- Async: no blocking calls (sync I/O, `time.sleep`, sync HTTP or DB clients) inside `async def`; every `AsyncConnection` and `httpx.AsyncClient` is closed.
 - Migrations: a schema change in `src/kotiki/models.py` comes with an Alembic migration in `migrations/`.
 
 Output: findings ranked by severity, each with `file:line`, or "no findings".
