@@ -16,18 +16,20 @@ from load import reset_field
 
 @asynccontextmanager
 async def client_context() -> AsyncGenerator[httpx.AsyncClient]:
-    async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
             base_url="http://test",
-        ) as client:
+        ) as client,
+    ):
+        async with app.state.engine.begin() as connection:
+            await connection.execute(delete(cats))
+        try:
+            yield client
+        finally:
             async with app.state.engine.begin() as connection:
                 await connection.execute(delete(cats))
-            try:
-                yield client
-            finally:
-                async with app.state.engine.begin() as connection:
-                    await connection.execute(delete(cats))
 
 
 def test_empty_snapshot_is_public_and_uses_startup_dimensions(monkeypatch) -> None:

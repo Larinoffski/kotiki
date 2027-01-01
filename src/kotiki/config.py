@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Self
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,7 +19,7 @@ class BoardSettings:
             raise ValueError("CELL_PIXELS must be a positive integer")
 
     @classmethod
-    def from_environment(cls, environment: Mapping[str, str]) -> BoardSettings:
+    def from_environment(cls, environment: Mapping[str, str]) -> Self:
         """Read board dimensions from an environment mapping."""
         try:
             board_size = int(environment.get("BOARD_SIZE", "64"))

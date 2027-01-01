@@ -85,8 +85,10 @@ class GameMetrics:
                 "# HELP kotiki_outbox_pending_events Placements awaiting metering.",
                 "# TYPE kotiki_outbox_pending_events gauge",
                 f"kotiki_outbox_pending_events {pending}",
-                "# HELP kotiki_outbox_oldest_pending_age_seconds Age of the oldest "
-                "placement awaiting metering.",
+                (
+                    "# HELP kotiki_outbox_oldest_pending_age_seconds Age of the oldest "
+                    "placement awaiting metering."
+                ),
                 "# TYPE kotiki_outbox_oldest_pending_age_seconds gauge",
                 f"kotiki_outbox_oldest_pending_age_seconds {age:.6f}",
             ]
@@ -94,8 +96,10 @@ class GameMetrics:
         if self._kafka_outbox_phases:
             lines.extend(
                 [
-                    f"# HELP {KAFKA_OUTBOX_PHASE_SECONDS} Phase durations for "
-                    "successful Kafka outbox publishes.",
+                    (
+                        f"# HELP {KAFKA_OUTBOX_PHASE_SECONDS} Phase durations for "
+                        "successful Kafka outbox publishes."
+                    ),
                     f"# TYPE {KAFKA_OUTBOX_PHASE_SECONDS} histogram",
                 ]
             )
