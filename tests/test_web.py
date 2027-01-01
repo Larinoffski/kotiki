@@ -16,12 +16,14 @@ from kotiki.main import CatColor, app
 
 @asynccontextmanager
 async def client_context() -> AsyncGenerator[httpx.AsyncClient]:
-    async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
             base_url="http://test",
-        ) as client:
-            yield client
+        ) as client,
+    ):
+        yield client
 
 
 def test_browser_relays_field_events_and_preserves_resume_cursor() -> None:

@@ -32,7 +32,8 @@ class MeteringUsageClient:
         payload = response.json()
         buckets = payload.get("buckets") if isinstance(payload, dict) else None
         if not isinstance(buckets, list):
-            raise ValueError("Metering usage response must contain a bucket list")
+            # A malformed metering response is a data error, like the check below.
+            raise ValueError("Metering usage response must contain a bucket list")  # noqa: TRY004
 
         total = 0
         for bucket in buckets:

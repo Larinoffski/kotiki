@@ -20,12 +20,14 @@ from kotiki.models import cats, outbox, players
 
 @asynccontextmanager
 async def client_context() -> AsyncGenerator[httpx.AsyncClient]:
-    async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
             base_url="http://test",
-        ) as client:
-            yield client
+        ) as client,
+    ):
+        yield client
 
 
 async def join(client: httpx.AsyncClient, name: str, team: str) -> None:
@@ -389,65 +391,67 @@ def test_other_player_can_replace_cat_but_previous_player_remains_limited() -> N
         dict[str, object],
         list[dict[str, object]],
     ]:
-        async with client_context() as first_client:
-            async with httpx.AsyncClient(
+        async with (
+            client_context() as first_client,
+            httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),
                 base_url="http://test",
-            ) as second_client:
-                await join(first_client, "Mochi", "red")
-                await join(second_client, "Pocky", "blue")
-                first_player_id = UUID(first_client.cookies["kotiki_session"])
-                second_player_id = UUID(second_client.cookies["kotiki_session"])
-                first = await first_client.post(
-                    "/api/cats", json={"x": 1, "y": 1, "color": "#ff595e"}
-                )
-                replacement = await second_client.post(
-                    "/api/cats", json={"x": 1, "y": 1, "color": "#1982c4"}
-                )
-                limited = await first_client.post(
-                    "/api/cats", json={"x": 2, "y": 2, "color": "#ff595e"}
-                )
-                async with app.state.engine.connect() as connection:
-                    cat = (
-                        (
-                            await connection.execute(
-                                select(cats).where(cats.c.x == 1, cats.c.y == 1)
-                            )
+            ) as second_client,
+        ):
+            await join(first_client, "Mochi", "red")
+            await join(second_client, "Pocky", "blue")
+            first_player_id = UUID(first_client.cookies["kotiki_session"])
+            second_player_id = UUID(second_client.cookies["kotiki_session"])
+            first = await first_client.post(
+                "/api/cats", json={"x": 1, "y": 1, "color": "#ff595e"}
+            )
+            replacement = await second_client.post(
+                "/api/cats", json={"x": 1, "y": 1, "color": "#1982c4"}
+            )
+            limited = await first_client.post(
+                "/api/cats", json={"x": 2, "y": 2, "color": "#ff595e"}
+            )
+            async with app.state.engine.connect() as connection:
+                cat = (
+                    (
+                        await connection.execute(
+                            select(cats).where(cats.c.x == 1, cats.c.y == 1)
                         )
-                        .mappings()
-                        .one()
                     )
-                    events = (
-                        (
-                            await connection.execute(
-                                text(
-                                    "SELECT * FROM outbox "
-                                    "WHERE subject_id IN "
-                                    "(:first_subject, :second_subject) "
-                                    "ORDER BY tenant_id"
-                                ),
-                                {
-                                    "first_subject": sha256(
-                                        b"kotiki:metering:subject:v1:"
-                                        + first_player_id.bytes
-                                    ).hexdigest(),
-                                    "second_subject": sha256(
-                                        b"kotiki:metering:subject:v1:"
-                                        + second_player_id.bytes
-                                    ).hexdigest(),
-                                },
-                            )
-                        )
-                        .mappings()
-                        .all()
-                    )
-                return (
-                    first,
-                    replacement,
-                    limited,
-                    dict(cat),
-                    [dict(row) for row in events],
+                    .mappings()
+                    .one()
                 )
+                events = (
+                    (
+                        await connection.execute(
+                            text(
+                                "SELECT * FROM outbox "
+                                "WHERE subject_id IN "
+                                "(:first_subject, :second_subject) "
+                                "ORDER BY tenant_id"
+                            ),
+                            {
+                                "first_subject": sha256(
+                                    b"kotiki:metering:subject:v1:"
+                                    + first_player_id.bytes
+                                ).hexdigest(),
+                                "second_subject": sha256(
+                                    b"kotiki:metering:subject:v1:"
+                                    + second_player_id.bytes
+                                ).hexdigest(),
+                            },
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
+            return (
+                first,
+                replacement,
+                limited,
+                dict(cat),
+                [dict(row) for row in events],
+            )
 
     first, replacement, limited, cat, events = asyncio.run(run_placements())
 
