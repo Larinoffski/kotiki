@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - Subagents: `.claude/agents/`.
 - Skills: `.claude/skills/`, shared checklists: `.claude/references/` (shared with Codex via the `.agents/skills` and `.agents/references` symlinks).
-- Permissions and hooks: `.claude/settings.json`; hook scripts in `.claude/hooks/`.
+- Permissions and hooks: `.claude/settings.json`; hook scripts in `.claude/hooks/`. The pre-commit hook reuses `.codex/hooks/pre-commit.jq`.
 
 ### Models
 

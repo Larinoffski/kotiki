@@ -2,7 +2,6 @@
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
     "allow": [
-      "Bash(make:*)",
       "Bash(git status:*)",
       "Bash(git diff:*)",
       "Bash(git log:*)"
@@ -10,7 +9,10 @@
     "deny": [
       "Read(./envs/secrets/**)",
       "Read(./.env)",
-      "Read(./.env.*)"
+      "Read(./.env.*)",
+      "Bash(make:*)",
+      "Bash(docker:*)",
+      "Bash(docker-compose:*)"
     ]
   },
   "hooks": {
@@ -19,6 +21,13 @@
         "matcher": "Bash|Read|Grep|Glob",
         "hooks": [
           { "type": "command", "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/guard.sh" }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "jq -f \"${CLAUDE_PROJECT_DIR}\"/.codex/hooks/pre-commit.jq" },
+          { "type": "command", "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/check-json.sh" }
         ]
       }
     ]

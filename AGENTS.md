@@ -5,8 +5,11 @@ Guidance for AI coding agents (Claude Code, Codex, Cursor) and humans working in
 ## Overview
 
 Kotiki is a shared browser game where teams compete for space on a pixel-cat
-canvas. The first release uses FastAPI, PostgreSQL, and an HTML canvas. Later
-releases connect the game to Go services for metering and live updates.
+canvas. The game is a FastAPI app with PostgreSQL storage and an HTML canvas
+front end. It can connect to the Gohl metering service and the Kotiki Hub
+broadcast service, and optionally moves events through Kafka using the Go
+bridge in `bridge/metering/`. Load tooling and a Prometheus/Grafana
+observability profile are included.
 
 ## Commands
 
@@ -15,7 +18,8 @@ Everything runs in Docker. Nothing is installed on the host: no language runtime
 - The user alone runs all local Make targets, linters, tests, and Docker
   operations, including builds and container lifecycle commands. Codex provides
   the exact commands and waits for the user's results when a local check is
-  required.
+  required. Claude Code follows the rules for commands and actions in the user's
+  global Claude Code config (`~/.claude/CLAUDE.md`).
 - Use `make <target>` or `docker compose exec app <cmd>` for local project tooling.
 - `make help` lists the available targets.
 - Run all local checks inside the project's existing dev containers. Reuse the
@@ -27,9 +31,20 @@ Everything runs in Docker. Nothing is installed on the host: no language runtime
 
 ## Project structure
 
-- `compose.yaml` defines the Docker Compose stack.
+- `src/kotiki/`: the FastAPI application; `web/` holds the browser page (`index.html`, `app.js`, `app.css`).
+- `tests/`: pytest suite and `prepare_database.py` for the isolated test database.
+- `migrations/`: Alembic migrations (`alembic.ini` at the root).
+- `bridge/metering/`: Go bridge from Kafka to the Gohl metering service.
+- `load/`: load-testing tools, bots, and capacity experiments.
+- `monitoring/`: Prometheus configs and Grafana provisioning and dashboards.
+- `docker/app/`: the application Dockerfile.
+- `envs/`: environment documentation (`envs/README.md`); `.env.example` is the committed template.
+- `make/`: Make includes (`load.mk`); the main `Makefile` is at the root.
+- `scripts/`: GitHub ruleset setup (`scripts/github/`) and `lint-probe.sh`.
+- `compose.yaml` defines the base Docker Compose stack; the `compose.*.yaml` files add the dev mounts, test, metering, hub, Kafka, observability, and load layers.
 - `docs/architecture.md` describes the components and data flow.
 - `docs/adr/` records project decisions.
+- `pyproject.toml` and `uv.lock` define dependencies and tool settings.
 
 ## Conventions
 
@@ -49,16 +64,19 @@ Everything runs in Docker. Nothing is installed on the host: no language runtime
 - Call files, jobs and tools by their real names and paths: `.github/workflows/ci.yml`, the `compose` job, `make config` — never "the YAML", "the workflow file" or other improvised shorthand.
 - Do not invent new names for existing things; use the names already present in the repo. When referring to a construct for the first time, name the file and line or section it lives in.
 
-## Codex
+## Workflow
 
 - Never develop on `main`. Use it for read-only investigation and verification. Make code and documentation changes on a task branch based on `stage`.
 - When the task branch changes are ready to commit, proactively tell the user that it is time to run the pre-commit checks. Give the exact commands for `make lint`, `make test`, and the checks for any affected configuration or workflows. Wait for the user to confirm that all checks passed on the working tree before committing it. Treat CI as a separate release requirement.
-- The Codex hook in `.codex/hooks.json` prompts for those checks before a commit. Use `git -c kotiki.codexChecksConfirmed=true commit` only after the user confirms that all required checks passed on the current changes. Keep the hook's standard command list in `.codex/hooks/pre-commit.jq`.
+- The pre-commit hook (`.codex/hooks.json` for Codex, `.claude/settings.json` for Claude Code, both running `.codex/hooks/pre-commit.jq`) denies a commit until the user confirms the checks. Use `git -c kotiki.codexChecksConfirmed=true commit` only after the user confirms that all required checks passed on the current changes. Keep the hook's standard command list in `.codex/hooks/pre-commit.jq`.
 - Merge the task branch into `stage` locally and push only after its changes have passed those local checks. If a rebase, merge, or subsequent edit changes the checked contents, get a fresh local pass before committing the changed contents, integrating them into `stage`, or pushing them.
 - Open pull requests only from `stage` to `main`, with the same contents that passed local checks. Before handing a release PR to the user for approval, verify that all CI workflows and checks triggered for its current head commit have passed. If the PR head changes, verify CI again before handing it back. Leave the PR open for the user to merge.
 - If applicable instructions conflict, identify the conflicting rules and ask the user which to follow before proceeding with the affected work.
-- Use the project skills and checklists in `.agents/skills` and `.agents/references`.
 - Keep private key files out of tool inputs and outputs. Do not perform recursive deletion of root or home, force pushes, hard resets, ignored-file cleanup with `git clean -x` or `-X`, or `docker compose down` with volume deletion.
+
+## Codex
+
+- Use the project skills and checklists in `.agents/skills` and `.agents/references`.
 
 ### Model routing
 
@@ -90,9 +108,12 @@ Everything runs in Docker. Nothing is installed on the host: no language runtime
 
 - Test first: write a failing test, then the code that makes it pass.
 - The user runs local tests via `make test`.
-- TBD: test layout and tooling once the stack is configured.
+- Tests use pytest and live in `tests/` (`testpaths` in `pyproject.toml`; strict config and markers).
+- Database tests run against an isolated test database. `make test-db` prepares it with `tests/prepare_database.py`; `make test` uses it and runs `pytest --cov=kotiki --cov-report=term-missing`.
+- Coverage is branch coverage of `kotiki` and fails under 90%.
+- `make lint` runs Ruff (lint and format check), Pylint (cyclic imports, unreachable code), Flake8 (complexity), mypy (strict), Pyright, Bandit and pip-audit. `make fmt` formats with Ruff.
+- `make test-kafka-bridge` runs the Go tests of `bridge/metering/`.
 
 ## Security
 
 - Never read, print or edit secrets or runtime environment files, including `envs/secrets/`, `.env`, and `.env.*`. The committed `.env.example` template may be read and edited.
-- TBD
