@@ -2,9 +2,11 @@
 
 ## Context
 
-Kotiki is a shared browser game. The first release lets players join a team,
-place cats on a common board, and see changes from other browsers. The game
-can send traffic to the Go metering service and broadcast hub.
+Kotiki is a shared browser game where teams compete for space on a pixel-cat
+canvas. Players join a team, place cats on a common board, and see changes
+from other browsers. The game reports usage to the Gohl metering service,
+either over HTTP or through Kafka and the Go bridge in `bridge/metering/`, and
+publishes field updates through the Kotiki Hub broadcast service.
 
 ## Components
 
